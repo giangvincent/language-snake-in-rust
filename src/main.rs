@@ -2,10 +2,19 @@
 // build a sentence. Language versions: English, German, Japanese.
 // Built with Rust + macroquad (0.4).
 use macroquad::prelude::*;
+use serde::{Deserialize, Serialize};
 
 const GRID_W: i32 = 30;
 const GRID_H: i32 = 20;
-const STEP_INTERVAL: f64 = 0.3;
+
+// ---------- colors (Pixel Art / arcade palette) ----------
+const BG: Color = Color { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 1.0 };
+const PANEL: Color = Color { r: 31.0 / 255.0, g: 24.0 / 255.0, b: 41.0 / 255.0, a: 1.0 };
+const PRIMARY: Color = Color { r: 220.0 / 255.0, g: 38.0 / 255.0, b: 38.0 / 255.0, a: 1.0 };
+const SECONDARY: Color = Color { r: 37.0 / 255.0, g: 99.0 / 255.0, b: 235.0 / 255.0, a: 1.0 };
+const ACCENT: Color = Color { r: 34.0 / 255.0, g: 197.0 / 255.0, b: 94.0 / 255.0, a: 1.0 };
+const FG: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+const MUTED: Color = Color { r: 148.0 / 255.0, g: 163.0 / 255.0, b: 184.0 / 255.0, a: 1.0 };
 
 // ---------- language data ----------
 
@@ -16,6 +25,20 @@ enum Lang {
     Japanese,
 }
 
+fn lang_index(lang: Lang) -> usize {
+    match lang {
+        Lang::English => 0,
+        Lang::German => 1,
+        Lang::Japanese => 2,
+    }
+}
+fn lang_from_index(i: usize) -> Lang {
+    match i {
+        1 => Lang::German,
+        2 => Lang::Japanese,
+        _ => Lang::English,
+    }
+}
 fn lang_name(lang: Lang) -> &'static str {
     match lang {
         Lang::English => "English",
@@ -26,6 +49,8 @@ fn lang_name(lang: Lang) -> &'static str {
 
 fn sentences(lang: Lang) -> Vec<Vec<String>> {
     match lang {
+        // Known limitation: Japanese glyphs may require a font with CJK
+        // support; the default macroquad font may not render them.
         Lang::English => vec![
             vec!["the".into(), "cat".into(), "sat".into(), "on".into(), "the".into(), "mat".into()],
             vec!["a".into(), "dog".into(), "ran".into(), "in".into(), "the".into(), "park".into()],
@@ -34,8 +59,6 @@ fn sentences(lang: Lang) -> Vec<Vec<String>> {
             vec!["die".into(), "Katze".into(), "sitzt".into(), "auf".into(), "der".into(), "Matte".into()],
             vec!["ein".into(), "Hund".into(), "lief".into(), "im".into(), "Park".into()],
         ],
-        // Known limitation: Japanese glyphs may require a font with CJK
-        // support; the default macroquad font may not render them.
         Lang::Japanese => vec![
             vec!["猫".into(), "が".into(), "座る".into()],
             vec!["犬".into(), "が".into(), "走る".into()],
@@ -51,10 +74,62 @@ fn fallback_pool(lang: Lang) -> Vec<String> {
     }
 }
 
+// ---------- settings ----------
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Settings {
+    lang: usize,
+    speed: usize,
+    sound: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            lang: 0,
+            speed: 1,
+            sound: false,
+        }
+    }
+}
+
+fn load_settings() -> Settings {
+    std::fs::read_to_string("word_snake_settings.json")
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+fn save_settings(s: &Settings) {
+    if let Ok(txt) = serde_json::to_string_pretty(s) {
+        let _ = std::fs::write("word_snake_settings.json", txt);
+    }
+}
+fn load_seen() -> bool {
+    std::path::Path::new("word_snake_seen.txt").exists()
+}
+fn save_seen() {
+    let _ = std::fs::write("word_snake_seen.txt", "");
+}
+
+// ---------- screens ----------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Screen {
+    Title,
+    HowToPlay,
+    Playing,
+    Complete,
+    Settings,
+}
+
 // ---------- game ----------
 
-
 struct Game {
+    screen: Screen,
+    settings: Settings,
+    seen_tutorial: bool,
+    tutorial_overlay: bool,
+    mouse: (f32, f32),
+
     lang: Lang,
     sentences: Vec<Vec<String>>,
     sentence_index: usize,
@@ -75,10 +150,18 @@ struct Game {
 
 impl Game {
     fn new() -> Self {
-        let lang = Lang::English;
+        let settings = load_settings();
+        let lang = lang_from_index(settings.lang);
         let sentences = sentences(lang);
         let words = sentences[0].clone();
+        let seen = load_seen();
         let mut g = Game {
+            screen: Screen::Title,
+            settings,
+            seen_tutorial: seen,
+            tutorial_overlay: false,
+            mouse: (0.0, 0.0),
+
             lang,
             sentences,
             sentence_index: 0,
@@ -100,11 +183,40 @@ impl Game {
         g
     }
 
+    fn step_interval(&self) -> f64 {
+        match self.settings.speed {
+            0 => 0.45,
+            2 => 0.18,
+            _ => 0.3,
+        }
+    }
+
+    fn settings_lang(&self) -> Lang {
+        lang_from_index(self.settings.lang)
+    }
+
     fn reset_snake(&mut self) {
         self.snake = vec![(8.0, 5.0), (7.0, 5.0), (6.0, 5.0)];
         self.dir = (1.0, 0.0);
         self.started = false;
         self.last_step = 0.0;
+    }
+
+    fn start_play(&mut self) {
+        self.lang = self.settings_lang();
+        self.sentences = sentences(self.lang);
+        self.sentence_index = 0;
+        self.words = self.sentences[0].clone();
+        self.word_index = 0;
+        self.completed = false;
+        self.score = 0;
+        self.reset_snake();
+        self.spawn_board();
+        self.feedback = None;
+        self.feedback_until = 0.0;
+        self.crash_hint = false;
+        self.screen = Screen::Playing;
+        self.tutorial_overlay = !self.seen_tutorial;
     }
 
     fn decoy_candidates(&self, target: &str) -> Vec<String> {
@@ -215,8 +327,15 @@ impl Game {
                     self.feedback = Some("Sentence complete".to_owned());
                     self.feedback_until = f64::INFINITY;
                     self.crash_hint = false;
+                    self.screen = Screen::Complete;
                 } else {
-                    self.spawn_board();
+                    // keep decoys in place; spawn only new target
+                    let mut occupied: Vec<(i32, i32)> =
+                        self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
+                    for (_, p) in &self.decoys {
+                        occupied.push(*p);
+                    }
+                    self.target_pos = Some(self.random_empty_cell(&occupied));
                     self.feedback = Some("Correct!".to_owned());
                     self.feedback_until = 0.0;
                     self.crash_hint = false;
@@ -261,7 +380,12 @@ impl Game {
     }
 
     fn switch_language(&mut self, lang: Lang) {
+        if self.lang == lang {
+            return;
+        }
         self.lang = lang;
+        self.settings.lang = lang_index(lang);
+        save_settings(&self.settings);
         self.sentences = sentences(lang);
         self.sentence_index = 0;
         self.words = self.sentences[0].clone();
@@ -289,9 +413,123 @@ impl Game {
         self.feedback = None;
         self.feedback_until = 0.0;
         self.crash_hint = false;
+        self.screen = Screen::Playing;
+    }
+
+    fn in_rect(&self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        self.mouse.0 >= x && self.mouse.0 <= x + w && self.mouse.1 >= y && self.mouse.1 <= y + h
     }
 
     fn update(&mut self) {
+        self.mouse = mouse_position();
+
+        match self.screen {
+            Screen::Title => self.update_title(),
+            Screen::HowToPlay => self.update_howto(),
+            Screen::Settings => self.update_settings(),
+            Screen::Playing => self.update_playing(),
+            Screen::Complete => self.update_complete(),
+        }
+    }
+
+    fn update_title(&mut self) {
+        let clicked = is_mouse_button_pressed(MouseButton::Left);
+        // first-run overlay dismiss
+        if self.tutorial_overlay {
+            if clicked || is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter) {
+                self.tutorial_overlay = false;
+                self.seen_tutorial = true;
+                save_seen();
+            }
+            return;
+        }
+        if clicked {
+            if self.in_rect(300.0, 250.0, 200.0, 44.0) {
+                self.start_play();
+            }
+            if self.in_rect(300.0, 304.0, 200.0, 44.0) {
+                self.screen = Screen::HowToPlay;
+            }
+            if self.in_rect(300.0, 358.0, 200.0, 44.0) {
+                self.screen = Screen::Settings;
+            }
+            // language selectors
+            for (i, x) in [250.0f32, 340.0, 430.0].iter().enumerate() {
+                if self.in_rect(*x, 430.0, 70.0, 34.0) {
+                    self.settings.lang = i;
+                    save_settings(&self.settings);
+                    self.lang = lang_from_index(i);
+                }
+            }
+        }
+        // keyboard shortcuts
+        if is_key_pressed(KeyCode::Key1) {
+            self.settings.lang = 0;
+            save_settings(&self.settings);
+            self.lang = Lang::English;
+        }
+        if is_key_pressed(KeyCode::Key2) {
+            self.settings.lang = 1;
+            save_settings(&self.settings);
+            self.lang = Lang::German;
+        }
+        if is_key_pressed(KeyCode::Key3) {
+            self.settings.lang = 2;
+            save_settings(&self.settings);
+            self.lang = Lang::Japanese;
+        }
+    }
+
+    fn update_howto(&mut self) {
+        let clicked = is_mouse_button_pressed(MouseButton::Left);
+        if clicked && self.in_rect(300.0, 500.0, 200.0, 44.0) {
+            self.screen = Screen::Title;
+        }
+        if is_key_pressed(KeyCode::Escape) {
+            self.screen = Screen::Title;
+        }
+    }
+
+    fn update_settings(&mut self) {
+        let clicked = is_mouse_button_pressed(MouseButton::Left);
+        if clicked {
+            // speed buttons
+            for (i, x) in [220.0f32, 320.0, 420.0].iter().enumerate() {
+                if self.in_rect(*x, 260.0, 80.0, 40.0) {
+                    self.settings.speed = i;
+                    save_settings(&self.settings);
+                }
+            }
+            // sound toggle
+            if self.in_rect(300.0, 320.0, 200.0, 40.0) {
+                self.settings.sound = !self.settings.sound;
+                save_settings(&self.settings);
+            }
+            if self.in_rect(300.0, 420.0, 200.0, 44.0) {
+                self.screen = Screen::Title;
+            }
+        }
+        if is_key_pressed(KeyCode::Escape) {
+            self.screen = Screen::Title;
+        }
+    }
+
+    fn update_playing(&mut self) {
+        // tutorial overlay dismiss
+        if self.tutorial_overlay {
+            if is_mouse_button_pressed(MouseButton::Left)
+                || is_key_pressed(KeyCode::Space)
+                || is_key_pressed(KeyCode::Enter)
+                || is_key_pressed(KeyCode::Escape)
+            {
+                self.tutorial_overlay = false;
+                self.seen_tutorial = true;
+                save_seen();
+            }
+            // still allow movement? no, wait
+            return;
+        }
+
         if is_key_pressed(KeyCode::Key1) {
             self.switch_language(Lang::English);
         }
@@ -300,13 +538,6 @@ impl Game {
         }
         if is_key_pressed(KeyCode::Key3) {
             self.switch_language(Lang::Japanese);
-        }
-
-        if self.completed {
-            if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter) {
-                self.continue_sentence();
-            }
-            return;
         }
 
         if is_key_pressed(KeyCode::Left) {
@@ -322,17 +553,6 @@ impl Game {
             self.try_set_dir((0.0, 1.0));
         }
 
-        // crash-hint timer (runs even before first arrow)
-        if self.crash_hint && self.feedback.is_some() && !self.completed {
-            if self.feedback_until == 0.0 {
-                self.feedback_until = get_time() + 1.0;
-            } else if get_time() >= self.feedback_until {
-                self.feedback = None;
-                self.feedback_until = 0.0;
-                self.crash_hint = false;
-            }
-        }
-
         let arrow_pressed = is_key_pressed(KeyCode::Left)
             || is_key_pressed(KeyCode::Right)
             || is_key_pressed(KeyCode::Up)
@@ -342,18 +562,57 @@ impl Game {
                 self.started = true;
                 self.last_step = get_time();
             } else {
+                // crash timer still
+                if self.crash_hint && self.feedback.is_some() {
+                    if self.feedback_until == 0.0 {
+                        self.feedback_until = get_time() + 1.0;
+                    } else if get_time() >= self.feedback_until {
+                        self.feedback = None;
+                        self.feedback_until = 0.0;
+                        self.crash_hint = false;
+                    }
+                }
                 return;
             }
         }
 
+        if self.crash_hint && self.feedback.is_some() {
+            if self.feedback_until == 0.0 {
+                self.feedback_until = get_time() + 1.0;
+            } else if get_time() >= self.feedback_until {
+                self.feedback = None;
+                self.feedback_until = 0.0;
+                self.crash_hint = false;
+            }
+        }
+
         let now = get_time();
-        if now - self.last_step >= STEP_INTERVAL {
+        if now - self.last_step >= self.step_interval() {
             self.last_step = now;
             self.step();
         }
     }
 
-    #[allow(dead_code)]
+    fn update_complete(&mut self) {
+        if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter) {
+            self.continue_sentence();
+            return;
+        }
+        let clicked = is_mouse_button_pressed(MouseButton::Left);
+        if clicked && self.in_rect(300.0, 470.0, 200.0, 44.0) {
+            self.continue_sentence();
+        }
+        if is_key_pressed(KeyCode::Key1) {
+            self.switch_language(Lang::English);
+        }
+        if is_key_pressed(KeyCode::Key2) {
+            self.switch_language(Lang::German);
+        }
+        if is_key_pressed(KeyCode::Key3) {
+            self.switch_language(Lang::Japanese);
+        }
+    }
+
     fn sentence(&self) -> String {
         self.words.join(" ")
     }
@@ -366,8 +625,6 @@ impl Game {
         for (i, w) in self.words.iter().enumerate() {
             if i < self.word_index {
                 parts.push(format!("[{}]", w));
-            } else if i == self.word_index && !self.completed {
-                parts.push(w.clone());
             } else {
                 parts.push(w.clone());
             }
@@ -380,38 +637,195 @@ impl Game {
     }
 
     fn draw(&self) {
-        clear_background(BLACK);
+        clear_background(BG);
+        match self.screen {
+            Screen::Title => self.draw_title(),
+            Screen::HowToPlay => self.draw_howto(),
+            Screen::Settings => self.draw_settings(),
+            Screen::Playing => self.draw_playing(),
+            Screen::Complete => self.draw_complete(),
+        }
+    }
+
+    fn draw_button(&self, x: f32, y: f32, w: f32, h: f32, label: &str, base: Color) {
+        let hover = self.in_rect(x, y, w, h);
+        let c = if hover {
+            Color {
+                r: (base.r + 0.15).min(1.0),
+                g: (base.g + 0.15).min(1.0),
+                b: (base.b + 0.15).min(1.0),
+                a: 1.0,
+            }
+        } else {
+            base
+        };
+        draw_rectangle(x, y, w, h, c);
+        draw_rectangle_lines(x, y, w, h, 2.0, FG);
+        let tw = label.len() as f32 * 9.0;
+        draw_text(label, x + (w - tw) / 2.0, y + h / 2.0 + 6.0, 20.0, FG);
+    }
+
+    fn draw_title(&self) {
+        draw_text("WORD SNAKE", 230.0, 120.0, 48.0, ACCENT);
+        draw_text("Eat the right words to build a sentence", 180.0, 160.0, 20.0, MUTED);
+        self.draw_button(300.0, 250.0, 200.0, 44.0, "PLAY", PRIMARY);
+        self.draw_button(300.0, 304.0, 200.0, 44.0, "HOW TO PLAY", SECONDARY);
+        self.draw_button(300.0, 358.0, 200.0, 44.0, "SETTINGS", PANEL);
+        draw_text("Language:", 230.0, 420.0, 20.0, FG);
+        let labels = ["EN", "DE", "JA"];
+        for (i, x) in [250.0f32, 340.0, 430.0].iter().enumerate() {
+            let base = if self.settings.lang == i { ACCENT } else { PANEL };
+            self.draw_button(*x, 430.0, 70.0, 34.0, labels[i], base);
+        }
+        if self.tutorial_overlay {
+            draw_rectangle(80.0, 120.0, 640.0, 360.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.85 });
+            draw_rectangle_lines(80.0, 120.0, 640.0, 360.0, 2.0, ACCENT);
+            draw_text("Welcome to Word Snake!", 220.0, 170.0, 28.0, ACCENT);
+            let lines = [
+                "Guide the snake to eat the TARGET word in order.",
+                "Avoid decoys (score -1, floor 0).",
+                "Complete the sentence, then press Space/Enter.",
+                "Arrow keys move. 1/2/3 switch language.",
+                "Crashes reset the sentence but keep score.",
+            ];
+            for (i, l) in lines.iter().enumerate() {
+                draw_text(l, 120.0, 220.0 + i as f32 * 32.0, 20.0, FG);
+            }
+            draw_text("Click or press any key to start", 230.0, 440.0, 20.0, MUTED);
+        }
+    }
+
+    fn draw_howto(&self) {
+        draw_text("HOW TO PLAY", 280.0, 80.0, 40.0, ACCENT);
+        let lines = [
+            "1. Read the sentence at the bottom HUD.",
+            "2. Move with arrow keys. Game starts on first arrow.",
+            "3. Eat the highlighted TARGET word to progress.",
+            "4. Eating a decoy costs 1 point (min 0).",
+            "5. Complete the sentence -> press Space/Enter.",
+            "6. 1/2/3 switch English/German/Japanese.",
+            "7. Crashes reset snake + sentence, keep score.",
+        ];
+        for (i, l) in lines.iter().enumerate() {
+            draw_text(l, 120.0, 150.0 + i as f32 * 34.0, 20.0, FG);
+        }
+        self.draw_button(300.0, 500.0, 200.0, 44.0, "BACK", SECONDARY);
+    }
+
+    fn draw_settings(&self) {
+        draw_text("SETTINGS", 300.0, 80.0, 40.0, ACCENT);
+        draw_text("Speed", 300.0, 230.0, 24.0, FG);
+        let speed_labels = ["SLOW", "NORMAL", "FAST"];
+        for (i, x) in [220.0f32, 320.0, 420.0].iter().enumerate() {
+            let base = if self.settings.speed == i { ACCENT } else { PANEL };
+            self.draw_button(*x, 260.0, 80.0, 40.0, speed_labels[i], base);
+        }
+        draw_text("Sound", 300.0, 300.0, 24.0, FG);
+        let snd = if self.settings.sound { "ON" } else { "OFF" };
+        self.draw_button(300.0, 320.0, 200.0, 40.0, snd, if self.settings.sound { ACCENT } else { PANEL });
+        self.draw_button(300.0, 420.0, 200.0, 44.0, "BACK", SECONDARY);
+    }
+
+    fn draw_playing(&self) {
         let step_x = 800.0 / GRID_W as f32;
         let step_y = 600.0 / GRID_H as f32;
         // snake
         for (i, c) in self.snake.iter().enumerate() {
-            let col = if i == 0 { RED } else { GREEN };
+            let colc = if i == 0 { PRIMARY } else { ACCENT };
             let px = c.0 * step_x + 1.0;
             let py = c.1 * step_y + 1.0;
-            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, col);
+            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, colc);
         }
         // target
         if let Some(tpos) = self.target_pos {
             let px = tpos.0 as f32 * step_x;
             let py = tpos.1 as f32 * step_y;
-            draw_rectangle(px, py, step_x, step_y, BLUE);
+            draw_rectangle(px, py, step_x, step_y, SECONDARY);
             if self.word_index < self.words.len() {
-                draw_text(&self.words[self.word_index], px + 2.0, py + step_y - 4.0, 14.0, WHITE);
+                draw_text(&self.words[self.word_index], px + 2.0, py + step_y - 4.0, 14.0, FG);
             }
         }
         // decoys
         for (w, pos) in &self.decoys {
             let px = pos.0 as f32 * step_x;
             let py = pos.1 as f32 * step_y;
-            draw_rectangle(px, py, step_x, step_y, GRAY);
-            draw_text(w, px + 2.0, py + step_y - 4.0, 14.0, WHITE);
+            draw_rectangle(px, py, step_x, step_y, PANEL);
+            draw_rectangle_lines(px, py, step_x, step_y, 1.0, MUTED);
+            draw_text(w, px + 2.0, py + step_y - 4.0, 14.0, FG);
         }
         if !self.started && !self.completed {
-            draw_text("Press an arrow key to start", 10.0, 570.0, 20.0, WHITE);
+            draw_text("Press an arrow key to start", 260.0, 575.0, 20.0, FG);
         }
-        // hud stacked
+        // hud panel
+        draw_rectangle(0.0, 0.0, 800.0, 70.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 });
         for (i, line) in self.hud().iter().enumerate() {
-            draw_text(line, 10.0, 20.0 + i as f32 * 22.0, 20.0, WHITE);
+            draw_text(line, 10.0, 20.0 + i as f32 * 18.0, 16.0, FG);
+        }
+        if self.tutorial_overlay {
+            draw_rectangle(80.0, 120.0, 640.0, 360.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.88 });
+            draw_rectangle_lines(80.0, 120.0, 640.0, 360.0, 2.0, ACCENT);
+            draw_text("How to Play", 300.0, 160.0, 28.0, ACCENT);
+            let lines = [
+                "Guide snake to eat TARGET word in order.",
+                "Decoys cost 1 point (min 0).",
+                "Complete sentence -> Space/Enter.",
+                "Arrows move. 1/2/3 switch language.",
+                "Crashes reset sentence, keep score.",
+            ];
+            for (i, l) in lines.iter().enumerate() {
+                draw_text(l, 120.0, 210.0 + i as f32 * 30.0, 20.0, FG);
+            }
+            draw_text("Click or press any key", 260.0, 440.0, 20.0, MUTED);
+        }
+    }
+
+    fn draw_complete(&self) {
+        // dim board behind
+        self.draw_playing_board_only();
+        draw_rectangle(0.0, 0.0, 800.0, 600.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.6 });
+        // panel
+        draw_rectangle(180.0, 150.0, 440.0, 300.0, PANEL);
+        draw_rectangle_lines(180.0, 150.0, 440.0, 300.0, 2.0, ACCENT);
+        draw_text("Sentence Complete!", 260.0, 200.0, 32.0, ACCENT);
+        draw_text(&self.sentence(), 200.0, 250.0, 20.0, FG);
+        draw_text(&format!("Score: {}", self.score), 330.0, 290.0, 24.0, FG);
+        if self.sentence_index + 1 < self.sentences.len() {
+            draw_text(
+                &format!("Next: {}", self.sentences[self.sentence_index + 1].join(" ")),
+                200.0,
+                330.0,
+                18.0,
+                MUTED,
+            );
+        } else {
+            draw_text("All sentences done - looping", 230.0, 330.0, 18.0, MUTED);
+        }
+        draw_text("Press Space/Enter to continue", 230.0, 380.0, 20.0, FG);
+        self.draw_button(300.0, 470.0, 200.0, 44.0, "CONTINUE", PRIMARY);
+    }
+
+    fn draw_playing_board_only(&self) {
+        let step_x = 800.0 / GRID_W as f32;
+        let step_y = 600.0 / GRID_H as f32;
+        for (i, c) in self.snake.iter().enumerate() {
+            let colc = if i == 0 { PRIMARY } else { ACCENT };
+            let px = c.0 * step_x + 1.0;
+            let py = c.1 * step_y + 1.0;
+            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, colc);
+        }
+        if let Some(tpos) = self.target_pos {
+            let px = tpos.0 as f32 * step_x;
+            let py = tpos.1 as f32 * step_y;
+            draw_rectangle(px, py, step_x, step_y, SECONDARY);
+            if self.word_index < self.words.len() {
+                draw_text(&self.words[self.word_index], px + 2.0, py + step_y - 4.0, 14.0, FG);
+            }
+        }
+        for (w, pos) in &self.decoys {
+            let px = pos.0 as f32 * step_x;
+            let py = pos.1 as f32 * step_y;
+            draw_rectangle(px, py, step_x, step_y, PANEL);
+            draw_text(w, px + 2.0, py + step_y - 4.0, 14.0, FG);
         }
     }
 }
@@ -470,6 +884,7 @@ fn run_self_test() -> serde_json::Value {
 
     // move
     let mut g = Game::new();
+    g.screen = Screen::Playing;
     let before = g.snake[0];
     let moved = g.step();
     let after = g.snake[0];
@@ -482,6 +897,7 @@ fn run_self_test() -> serde_json::Value {
 
     // board invariants
     let g0 = Game::new();
+    let g0 = { let mut x = g0; x.screen = Screen::Playing; x };
     let token_count = (g0.target_pos.is_some() as i32) + g0.decoys.len() as i32;
     let mut overlap = false;
     let mut occ: Vec<(i32, i32)> = g0.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
@@ -506,11 +922,11 @@ fn run_self_test() -> serde_json::Value {
 
     // steering
     let mut gs = Game::new();
+    gs.screen = Screen::Playing;
     gs.started = true;
     gs.dir = (1.0, 0.0);
     gs.try_set_dir((0.0, -1.0));
     let up_ok = gs.dir == (0.0, -1.0);
-    // reverse ignored
     gs.dir = (1.0, 0.0);
     gs.try_set_dir((-1.0, 0.0));
     let reverse_ignored = gs.dir == (1.0, 0.0);
@@ -523,6 +939,7 @@ fn run_self_test() -> serde_json::Value {
 
     // correct eat (act)
     let mut g2 = Game::new();
+    g2.screen = Screen::Playing;
     g2.started = true;
     let tpos = g2.target_pos.unwrap();
     let (tx, ty) = tpos;
@@ -536,19 +953,23 @@ fn run_self_test() -> serde_json::Value {
     let score_before = g2.score;
     let wi_before = g2.word_index;
     let len_before = g2.snake.len();
+    let decoys_before = g2.decoys.clone();
     g2.step();
     let ate = g2.score == score_before + 1;
     let word_advanced = g2.word_index == wi_before + 1;
     let grew = g2.snake.len() == len_before + 1;
-    let step_act_passed = ate && word_advanced && grew;
+    // decoys should not all refresh: at least one original decoy position remains
+    let kept_decoy = g2.decoys.iter().any(|d| decoys_before.iter().any(|o| o.1 == d.1));
+    let step_act_passed = ate && word_advanced && grew && kept_decoy;
     steps.push(serde_json::json!({
         "step": "act",
         "passed": step_act_passed,
-        "detail": format!("score {} -> {}, word_index {} -> {}, len {} -> {}", score_before, g2.score, wi_before, g2.word_index, len_before, g2.snake.len())
+        "detail": format!("score {} -> {}, word_index {} -> {}, len {} -> {}, kept_decoy={}", score_before, g2.score, wi_before, g2.word_index, len_before, g2.snake.len(), kept_decoy)
     }));
 
     // decoy eat
     let mut gd = Game::new();
+    gd.screen = Screen::Playing;
     gd.started = true;
     let decoy = gd.decoys[0].clone();
     let (dx, dy) = decoy.1;
@@ -567,15 +988,18 @@ fn run_self_test() -> serde_json::Value {
     let no_grow = gd.snake.len() == len_before_d;
     let board_ok_d = gd.decoys.len() == 3;
     let feedback_ok_d = gd.feedback.as_deref() == Some(&format!("Wrong: {}", decoy.0));
-    let step_decoy_passed = no_progress && no_grow && board_ok_d && feedback_ok_d;
+    // respawned decoy should be the eaten word
+    let respawned = gd.decoys.iter().any(|d| d.0 == decoy.0);
+    let step_decoy_passed = no_progress && no_grow && board_ok_d && feedback_ok_d && respawned;
     steps.push(serde_json::json!({
         "step": "decoy",
         "passed": step_decoy_passed,
-        "detail": format!("score {} -> {} (floor), progress {} -> {}, decoys {}", score_before_d, gd.score, wi_before_d, gd.word_index, gd.decoys.len())
+        "detail": format!("score {} -> {}, progress {} -> {}, decoys {}, respawned={}", score_before_d, gd.score, wi_before_d, gd.word_index, gd.decoys.len(), respawned)
     }));
 
     // collision reset
     let mut gc = Game::new();
+    gc.screen = Screen::Playing;
     gc.started = true;
     gc.snake = vec![
         ((GRID_W - 1) as f32, 5.0),
@@ -600,6 +1024,7 @@ fn run_self_test() -> serde_json::Value {
 
     // sentence completion
     let mut gcomp = Game::new();
+    gcomp.screen = Screen::Playing;
     gcomp.started = true;
     let last_idx = gcomp.words.len() - 1;
     gcomp.word_index = last_idx;
@@ -615,29 +1040,31 @@ fn run_self_test() -> serde_json::Value {
     gcomp.dir = dirc;
     gcomp.step();
     let completed = gcomp.completed;
+    let screen_complete = gcomp.screen == Screen::Complete;
     let feedback_ok = gcomp.feedback.as_deref() == Some("Sentence complete");
-    let step_completion_passed = completed && feedback_ok;
+    let step_completion_passed = completed && screen_complete && feedback_ok;
     steps.push(serde_json::json!({
         "step": "completion",
         "passed": step_completion_passed,
-        "detail": format!("completed={}, feedback={:?}", completed, gcomp.feedback)
+        "detail": format!("completed={}, screen_complete={}, feedback={:?}", completed, screen_complete, gcomp.feedback)
     }));
 
     // continue
     let score_before_cont = gcomp.score;
     gcomp.continue_sentence();
-    let continued = !gcomp.completed && gcomp.word_index == 0;
+    let continued = !gcomp.completed && gcomp.word_index == 0 && gcomp.screen == Screen::Playing;
     let snake_reset_cont = gcomp.snake == vec![(8.0, 5.0), (7.0, 5.0), (6.0, 5.0)];
     let score_kept_cont = gcomp.score == score_before_cont;
     let step_continue_passed = continued && snake_reset_cont && score_kept_cont;
     steps.push(serde_json::json!({
         "step": "continue",
         "passed": step_continue_passed,
-        "detail": format!("completed={}, word_index={}, score_kept={}", gcomp.completed, gcomp.word_index, score_kept_cont)
+        "detail": format!("completed={}, word_index={}, screen={:?}, score_kept={}", gcomp.completed, gcomp.word_index, gcomp.screen, score_kept_cont)
     }));
 
     // language switch
     let mut gl = Game::new();
+    gl.screen = Screen::Playing;
     gl.score = 5;
     gl.switch_language(Lang::German);
     let lang_ok = gl.lang == Lang::German;

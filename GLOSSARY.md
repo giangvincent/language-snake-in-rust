@@ -23,3 +23,11 @@ _Avoid_: distractor, wrong word, random food
 **Sentence progress**:
 The position in the current sentence reached by eating targets in order.
 _Avoid_: word index, score progress
+
+**Completion state**:
+The state entered after the last target of a sentence is eaten, showing the full sentence and waiting for the player to continue.
+_Avoid_: game over, win screen
+
+**Session**:
+One playthrough of a sentence from start to completion, including retries after crashes.
+_Avoid_: round, level
