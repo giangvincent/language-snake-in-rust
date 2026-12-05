@@ -729,12 +729,22 @@ impl Game {
     fn draw_playing(&self) {
         let step_x = 800.0 / GRID_W as f32;
         let step_y = 600.0 / GRID_H as f32;
-        // snake
+        // snake (pixel-art: green body, yellow scale dots, red tongue on head)
         for (i, c) in self.snake.iter().enumerate() {
-            let colc = if i == 0 { PRIMARY } else { ACCENT };
             let px = c.0 * step_x + 1.0;
             let py = c.1 * step_y + 1.0;
-            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, colc);
+            let body = if i == 0 { ACCENT } else { Color { r: 34.0/255.0, g: 139.0/255.0, b: 34.0/255.0, a: 1.0 } };
+            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, body);
+            // yellow scale dot
+            draw_rectangle(px + (step_x - 2.0) * 0.35, py + (step_y - 2.0) * 0.35, 2.0, 2.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
+            if i == 0 {
+                // red tongue
+                let tx = c.0 * step_x + step_x / 2.0 + self.dir.0 * step_x * 0.6;
+                let ty = c.1 * step_y + step_y / 2.0 + self.dir.1 * step_y * 0.6;
+                draw_rectangle(tx, ty, 2.0, 2.0, PRIMARY);
+                // eye
+                draw_rectangle(px + (step_x - 2.0) * 0.65, py + (step_y - 2.0) * 0.25, 2.0, 2.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+            }
         }
         // target
         if let Some(tpos) = self.target_pos {
@@ -808,10 +818,16 @@ impl Game {
         let step_x = 800.0 / GRID_W as f32;
         let step_y = 600.0 / GRID_H as f32;
         for (i, c) in self.snake.iter().enumerate() {
-            let colc = if i == 0 { PRIMARY } else { ACCENT };
             let px = c.0 * step_x + 1.0;
             let py = c.1 * step_y + 1.0;
-            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, colc);
+            let body = if i == 0 { ACCENT } else { Color { r: 34.0/255.0, g: 139.0/255.0, b: 34.0/255.0, a: 1.0 } };
+            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, body);
+            draw_rectangle(px + (step_x - 2.0) * 0.35, py + (step_y - 2.0) * 0.35, 2.0, 2.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
+            if i == 0 {
+                let tx = c.0 * step_x + step_x / 2.0 + self.dir.0 * step_x * 0.6;
+                let ty = c.1 * step_y + step_y / 2.0 + self.dir.1 * step_y * 0.6;
+                draw_rectangle(tx, ty, 2.0, 2.0, PRIMARY);
+            }
         }
         if let Some(tpos) = self.target_pos {
             let px = tpos.0 as f32 * step_x;
