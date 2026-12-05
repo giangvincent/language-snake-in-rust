@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "values": [
+    {"name": "grid width", "group": "movement", "value": 30, "unit": "cells", "source": "estimated"},
+    {"name": "grid height", "group": "movement", "value": 20, "unit": "cells", "source": "estimated"},
+    {"name": "step interval", "group": "movement", "value": 0.3, "unit": "s", "source": "estimated"},
+    {"name": "controls", "group": "controls", "value": "arrow keys", "source": "estimated"},
+    {"name": "game start", "group": "controls", "value": "first arrow key", "source": "estimated"},
+    {"name": "word order", "group": "word-mechanic", "value": "in order", "source": "request"}
+  ]
+}

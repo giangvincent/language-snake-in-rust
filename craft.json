@@ -1,0 +1,363 @@
+{
+  "version": 5,
+  "name": "A simple snake game. This",
+  "request": "A simple snake game. This smake game is not ordinal snake game mechanism, but it require skill to control the snake to eat the right words in order. The purpose is to educate the player to learn a language, so make the mechanism for the snake to eat the baits as a word to connect to a sentence. Make first version for english and then german, japanese",
+  "target": {
+    "kind": "none"
+  },
+  "stack": "Rust + macroquad",
+  "status": "ready",
+  "note": "Ready: 3 of 4 checks pass, 3 of 3 claims hold; 1 comparison remains unverified. 3 questions about the original are still open.",
+  "created_ms": 1796370908130,
+  "updated_ms": 1796433070870,
+  "checks": [
+    {
+      "round": 1,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1796374064515
+    },
+    {
+      "round": 1,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (800×600).",
+      "artifacts": [
+        "checks/round-1/screenshot.png"
+      ],
+      "at_ms": 1796374066603
+    },
+    {
+      "round": 1,
+      "check": "game-self-test",
+      "passed": true,
+      "similarity": null,
+      "note": "The self-test plays the core loop: move (snake head moved from (8.0,5.0) to (9.0,5.0)), act (score 0 -> 1, word_index 0 -> 1), hud (hud lines: [\"Score: 0\", \"Words: 0/3\", \"Sentence: the cat sat on the mat\"]).",
+      "artifacts": [
+        "checks/round-1/self-test.json"
+      ],
+      "at_ms": 1796374066821,
+      "claims": [
+        {
+          "title": "In play, the player moves",
+          "passed": true
+        },
+        {
+          "title": "In play, the player's main action works",
+          "passed": true
+        },
+        {
+          "title": "In play, the on-screen information is drawn",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 1,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 5 values (5 with a source, 0 estimated). The sheet is readable; its behavior is unverified. No runtime measurement was compared with these values. A source literal or a core-loop self-test alone cannot establish that the build uses them.",
+      "artifacts": [],
+      "at_ms": 1796374066821,
+      "unknowns": [
+        "Mechanics behavior has not been measured against app/mechanics.json."
+      ]
+    },
+    {
+      "round": 2,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1796374302609
+    },
+    {
+      "round": 2,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (800×600).",
+      "artifacts": [
+        "checks/round-2/screenshot.png"
+      ],
+      "at_ms": 1796374304638
+    },
+    {
+      "round": 2,
+      "check": "game-self-test",
+      "passed": true,
+      "similarity": null,
+      "note": "The self-test plays the core loop: move (snake head moved from (8.0,5.0) to (9.0,5.0)), act (score 0 -> 1, word_index 0 -> 1), hud (hud lines: [\"Score: 0\", \"Words: 0/3\", \"Sentence: the cat sat on the mat\"]).",
+      "artifacts": [
+        "checks/round-2/self-test.json"
+      ],
+      "at_ms": 1796374304859,
+      "claims": [
+        {
+          "title": "In play, the player moves",
+          "passed": true
+        },
+        {
+          "title": "In play, the player's main action works",
+          "passed": true
+        },
+        {
+          "title": "In play, the on-screen information is drawn",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 6 values (6 with a source, 0 estimated). The sheet is readable; its behavior is unverified. No runtime measurement was compared with these values. A source literal or a core-loop self-test alone cannot establish that the build uses them.",
+      "artifacts": [],
+      "at_ms": 1796374304859,
+      "unknowns": [
+        "Mechanics behavior has not been measured against app/mechanics.json."
+      ]
+    },
+    {
+      "round": 3,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1796374911294
+    },
+    {
+      "round": 3,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (800×600).",
+      "artifacts": [
+        "checks/round-3/screenshot.png"
+      ],
+      "at_ms": 1796374914387
+    },
+    {
+      "round": 3,
+      "check": "game-self-test",
+      "passed": true,
+      "similarity": null,
+      "note": "The self-test plays the core loop: move (snake head moved from (8.0,5.0) to (9.0,5.0)), act (score 0 -> 1, word_index 0 -> 1), hud (hud lines: [\"Score: 0\", \"Words: 0/6\", \"Sentence: the cat sat on the mat\"]).",
+      "artifacts": [
+        "checks/round-3/self-test.json"
+      ],
+      "at_ms": 1796374914693,
+      "claims": [
+        {
+          "title": "In play, the player moves",
+          "passed": true
+        },
+        {
+          "title": "In play, the player's main action works",
+          "passed": true
+        },
+        {
+          "title": "In play, the on-screen information is drawn",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 6 values (6 with a source, 0 estimated). The sheet is readable; its behavior is unverified. No runtime measurement was compared with these values. A source literal or a core-loop self-test alone cannot establish that the build uses them.",
+      "artifacts": [],
+      "at_ms": 1796374914695,
+      "unknowns": [
+        "Mechanics behavior has not been measured against app/mechanics.json."
+      ]
+    },
+    {
+      "round": 4,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1796375138949
+    },
+    {
+      "round": 4,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (800×600).",
+      "artifacts": [
+        "checks/round-4/screenshot.png"
+      ],
+      "at_ms": 1796375141848
+    },
+    {
+      "round": 4,
+      "check": "game-self-test",
+      "passed": true,
+      "similarity": null,
+      "note": "The self-test plays the core loop: move (snake head moved from (8.0,5.0) to (9.0,5.0)), act (score 0 -> 1, word_index 0 -> 1), hud (hud lines: [\"Score: 0\", \"Words: 0/6\", \"Sentence: the cat sat on the mat\"]).",
+      "artifacts": [
+        "checks/round-4/self-test.json"
+      ],
+      "at_ms": 1796375142086,
+      "claims": [
+        {
+          "title": "In play, the player moves",
+          "passed": true
+        },
+        {
+          "title": "In play, the player's main action works",
+          "passed": true
+        },
+        {
+          "title": "In play, the on-screen information is drawn",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 6 values (6 with a source, 0 estimated). The sheet is readable; its behavior is unverified. No runtime measurement was compared with these values. A source literal or a core-loop self-test alone cannot establish that the build uses them.",
+      "artifacts": [],
+      "at_ms": 1796375142086,
+      "unknowns": [
+        "Mechanics behavior has not been measured against app/mechanics.json."
+      ]
+    },
+    {
+      "round": 5,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1796375638807
+    },
+    {
+      "round": 5,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (800×600).",
+      "artifacts": [
+        "checks/round-5/screenshot.png"
+      ],
+      "at_ms": 1796375641659
+    },
+    {
+      "round": 5,
+      "check": "game-self-test",
+      "passed": true,
+      "similarity": null,
+      "note": "The self-test plays the core loop: move (snake head moved from (8.0,5.0) to (9.0,5.0)), act (score 0 -> 1, word_index 0 -> 1), hud (hud lines: [\"Score: 0\", \"Words: 0/6\", \"Sentence: the cat sat on the mat\"]).",
+      "artifacts": [
+        "checks/round-5/self-test.json"
+      ],
+      "at_ms": 1796375641882,
+      "claims": [
+        {
+          "title": "In play, the player moves",
+          "passed": true
+        },
+        {
+          "title": "In play, the player's main action works",
+          "passed": true
+        },
+        {
+          "title": "In play, the on-screen information is drawn",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 6 values (6 with a source, 0 estimated). The sheet is readable; its behavior is unverified. No runtime measurement was compared with these values. A source literal or a core-loop self-test alone cannot establish that the build uses them.",
+      "artifacts": [],
+      "at_ms": 1796375641883,
+      "unknowns": [
+        "Mechanics behavior has not been measured against app/mechanics.json."
+      ]
+    },
+    {
+      "round": 6,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1796433067866
+    },
+    {
+      "round": 6,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (800×600).",
+      "artifacts": [
+        "checks/round-6/screenshot.png"
+      ],
+      "at_ms": 1796433070649
+    },
+    {
+      "round": 6,
+      "check": "game-self-test",
+      "passed": true,
+      "similarity": null,
+      "note": "The self-test plays the core loop: move (snake head moved from (8.0,5.0) to (9.0,5.0)), act (score 0 -> 1, word_index 0 -> 1), hud (hud lines: [\"Score: 0\", \"Words: 0/6\", \"Sentence: the cat sat on the mat\"]).",
+      "artifacts": [
+        "checks/round-6/self-test.json"
+      ],
+      "at_ms": 1796433070860,
+      "claims": [
+        {
+          "title": "In play, the player moves",
+          "passed": true
+        },
+        {
+          "title": "In play, the player's main action works",
+          "passed": true
+        },
+        {
+          "title": "In play, the on-screen information is drawn",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 6 values (6 with a source, 0 estimated). The sheet is readable; its behavior is unverified. No runtime measurement was compared with these values. A source literal or a core-loop self-test alone cannot establish that the build uses them.",
+      "artifacts": [],
+      "at_ms": 1796433070860,
+      "unknowns": [
+        "Mechanics behavior has not been measured against app/mechanics.json."
+      ]
+    }
+  ],
+  "agent_session": null,
+  "capture_deep": false,
+  "allowed_actions": [],
+  "last_reply": "I'll analyze the attached picture using ffmpeg to extract frames/metadata, since I can't read the picture directly.I can't view the attached picture (clean-room: pictures must be inspected via capture evidence, not directly). I'll finalize with the procedural pixel design already implemented, and record that the exact Shutterstock design remains unknown.Final state: I could not inspect the attached Shutterstock picture in clean-room mode, so the pixel style remains a procedural approximation (snake: red head / green body; baits: yellow; word labels on word cells; no grid background). Build passes and the self-test (move/act/hud) still passes. Update the handoff.I could not inspect the attached Shutterstock design (clean-room restricts picture analysis), so the pixel style stays a procedural approximation: snake as small pixel blocks (red head, green body), baits as small yellow pixel blocks, word labels on word cells, no grid background. Build passes and the self-test (move/act/hud) passes; MECHANICS.md notes the design is an estimate. Next: share the reference or enable Deep mode for the exact pixel proportions.",
+  "asset_budget_usd": 5.0,
+  "generate_assets": false
+}

@@ -1,0 +1,20 @@
+{
+  "steps": [
+    {
+      "detail": "snake head moved from (8.0,5.0) to (9.0,5.0)",
+      "passed": true,
+      "step": "move"
+    },
+    {
+      "detail": "score 0 -> 1, word_index 0 -> 1",
+      "passed": true,
+      "step": "act"
+    },
+    {
+      "detail": "hud lines: [\"Score: 0\", \"Words: 0/3\", \"Sentence: the cat sat on the mat\"]",
+      "passed": true,
+      "step": "hud"
+    }
+  ],
+  "version": 1
+}
