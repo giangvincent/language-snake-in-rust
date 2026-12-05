@@ -34,6 +34,8 @@ fn sentences(lang: Lang) -> Vec<Vec<String>> {
             vec!["die".into(), "Katze".into(), "sitzt".into(), "auf".into(), "der".into(), "Matte".into()],
             vec!["ein".into(), "Hund".into(), "lief".into(), "im".into(), "Park".into()],
         ],
+        // Known limitation: Japanese glyphs may require a font with CJK
+        // support; the default macroquad font may not render them.
         Lang::Japanese => vec![
             vec!["猫".into(), "が".into(), "座る".into()],
             vec!["犬".into(), "が".into(), "走る".into()],
@@ -68,6 +70,7 @@ struct Game {
     completed: bool,
     feedback: Option<String>,
     feedback_until: f64,
+    crash_hint: bool,
 }
 
 impl Game {
@@ -91,6 +94,7 @@ impl Game {
             completed: false,
             feedback: None,
             feedback_until: 0.0,
+            crash_hint: false,
         };
         g.spawn_board();
         g
@@ -173,6 +177,7 @@ impl Game {
         self.spawn_board();
         self.feedback = Some("Crash — try again".to_owned());
         self.feedback_until = 0.0;
+        self.crash_hint = true;
     }
 
     fn step(&mut self) -> bool {
@@ -209,10 +214,12 @@ impl Game {
                     self.decoys.clear();
                     self.feedback = Some("Sentence complete".to_owned());
                     self.feedback_until = f64::INFINITY;
+                    self.crash_hint = false;
                 } else {
                     self.spawn_board();
                     self.feedback = Some("Correct!".to_owned());
                     self.feedback_until = 0.0;
+                    self.crash_hint = false;
                 }
                 return true;
             }
@@ -224,18 +231,7 @@ impl Game {
             self.decoys.remove(i);
             self.snake.pop();
             self.snake.insert(0, newf);
-            // respawn one decoy
-            let target_word = if self.word_index < self.words.len() {
-                self.words[self.word_index].clone()
-            } else {
-                String::new()
-            };
-            let candidates = self.decoy_candidates(&target_word);
-            let w = if !candidates.is_empty() {
-                candidates[rand::gen_range(0, candidates.len())].clone()
-            } else {
-                "x".to_owned()
-            };
+            // respawn the eaten decoy on a new empty cell
             let mut occupied: Vec<(i32, i32)> =
                 self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
             if let Some(tp) = self.target_pos {
@@ -245,9 +241,10 @@ impl Game {
                 occupied.push(*p);
             }
             let pos = self.random_empty_cell(&occupied);
-            self.decoys.push((w, pos));
+            self.decoys.push((word.clone(), pos));
             self.feedback = Some(format!("Wrong: {}", word));
             self.feedback_until = 0.0;
+            self.crash_hint = false;
             return true;
         }
         // normal move
@@ -274,13 +271,16 @@ impl Game {
         self.spawn_board();
         self.feedback = None;
         self.feedback_until = 0.0;
+        self.crash_hint = false;
     }
 
     fn continue_sentence(&mut self) {
         if !self.completed {
             return;
         }
-        self.sentence_index = (self.sentence_index + 1) % self.sentences.len().max(1);
+        if self.sentence_index + 1 < self.sentences.len() {
+            self.sentence_index += 1;
+        }
         self.words = self.sentences[self.sentence_index].clone();
         self.word_index = 0;
         self.completed = false;
@@ -288,6 +288,7 @@ impl Game {
         self.spawn_board();
         self.feedback = None;
         self.feedback_until = 0.0;
+        self.crash_hint = false;
     }
 
     fn update(&mut self) {
@@ -321,6 +322,17 @@ impl Game {
             self.try_set_dir((0.0, 1.0));
         }
 
+        // crash-hint timer (runs even before first arrow)
+        if self.crash_hint && self.feedback.is_some() && !self.completed {
+            if self.feedback_until == 0.0 {
+                self.feedback_until = get_time() + 1.0;
+            } else if get_time() >= self.feedback_until {
+                self.feedback = None;
+                self.feedback_until = 0.0;
+                self.crash_hint = false;
+            }
+        }
+
         let arrow_pressed = is_key_pressed(KeyCode::Left)
             || is_key_pressed(KeyCode::Right)
             || is_key_pressed(KeyCode::Up)
@@ -328,18 +340,9 @@ impl Game {
         if !self.started {
             if arrow_pressed {
                 self.started = true;
+                self.last_step = get_time();
             } else {
                 return;
-            }
-        }
-
-        // feedback timer
-        if self.feedback.is_some() && !self.completed {
-            if self.feedback_until == 0.0 {
-                self.feedback_until = get_time() + 1.0;
-            } else if get_time() >= self.feedback_until {
-                self.feedback = None;
-                self.feedback_until = 0.0;
             }
         }
 
@@ -364,7 +367,7 @@ impl Game {
             if i < self.word_index {
                 parts.push(format!("[{}]", w));
             } else if i == self.word_index && !self.completed {
-                parts.push(format!("<{}>", w));
+                parts.push(w.clone());
             } else {
                 parts.push(w.clone());
             }
