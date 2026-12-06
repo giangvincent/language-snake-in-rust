@@ -369,7 +369,7 @@ impl Game {
                 self.snake.insert(0, newf);
                 // respawn same word with same width
                 let width = token.1.len() as i32;
-                let mut occupied = self.occupied_cells();
+                let occupied = self.occupied_cells();
                 let cells = self.random_span(&occupied, width);
                 self.word_tokens.push((idx, cells));
                 self.feedback = Some(format!("Wrong: {}", word));
@@ -386,7 +386,7 @@ impl Game {
             self.decoys.remove(i);
             self.snake.pop();
             self.snake.insert(0, newf);
-            let mut occupied = self.occupied_cells();
+            let occupied = self.occupied_cells();
             let cells = self.random_span(&occupied, width);
             self.decoys.push((word.clone(), cells));
             self.feedback = Some(format!("Wrong: {}", word));
