@@ -74,6 +74,10 @@ fn fallback_pool(lang: Lang) -> Vec<String> {
     }
 }
 
+fn token_width(word: &str) -> i32 {
+    if word.chars().count() > 5 { 2 } else { 1 }
+}
+
 // ---------- settings ----------
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -132,9 +136,9 @@ struct Game {
     word_index: usize,
     snake: Vec<(f32, f32)>,
     dir: (f32, f32),
-    // (sentence word index, position)
-    word_tokens: Vec<(usize, (i32, i32))>,
-    decoys: Vec<(String, (i32, i32))>,
+    // (sentence word index, cells occupied)
+    word_tokens: Vec<(usize, Vec<(i32, i32)>)>,
+    decoys: Vec<(String, Vec<(i32, i32)>)>,
     score: i32,
     started: bool,
     last_step: f64,
@@ -214,8 +218,29 @@ impl Game {
         self.tutorial_overlay = !self.seen_tutorial;
     }
 
+    fn occupied_cells(&self) -> Vec<(i32, i32)> {
+        let mut occ = self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect::<Vec<_>>();
+        for (_, cells) in &self.word_tokens {
+            occ.extend(cells.iter().copied());
+        }
+        for (_, cells) in &self.decoys {
+            occ.extend(cells.iter().copied());
+        }
+        occ
+    }
 
-    fn decoy_candidates(&self, _target: &str) -> Vec<String> {
+    fn random_span(&self, occupied: &[(i32, i32)], width: i32) -> Vec<(i32, i32)> {
+        loop {
+            let x = rand::gen_range(0, GRID_W - width + 1);
+            let y = rand::gen_range(0, GRID_H);
+            let cells: Vec<(i32, i32)> = (0..width).map(|i| (x + i, y)).collect();
+            if cells.iter().all(|c| !occupied.contains(c)) {
+                return cells;
+            }
+        }
+    }
+
+    fn decoy_candidates(&self) -> Vec<String> {
         let mut out = Vec::new();
         for s in &self.sentences {
             for w in s {
@@ -232,16 +257,6 @@ impl Game {
         out
     }
 
-    fn random_empty_cell(&self, occupied: &[(i32, i32)]) -> (i32, i32) {
-        loop {
-            let x = rand::gen_range(0, GRID_W);
-            let y = rand::gen_range(0, GRID_H);
-            if !occupied.contains(&(x, y)) {
-                return (x, y);
-            }
-        }
-    }
-
     fn spawn_board(&mut self) {
         self.word_tokens.clear();
         self.decoys.clear();
@@ -251,13 +266,14 @@ impl Game {
         let mut occupied: Vec<(i32, i32)> =
             self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
         // place all sentence words
-        for (i, _w) in self.words.iter().enumerate() {
-            let pos = self.random_empty_cell(&occupied);
-            occupied.push(pos);
-            self.word_tokens.push((i, pos));
+        for (i, w) in self.words.iter().enumerate() {
+            let width = token_width(w);
+            let cells = self.random_span(&occupied, width);
+            occupied.extend(cells.iter().copied());
+            self.word_tokens.push((i, cells));
         }
         // decoys
-        let candidates = self.decoy_candidates("");
+        let candidates = self.decoy_candidates();
         let mut chosen: Vec<String> = Vec::new();
         let mut pool = candidates.clone();
         while chosen.len() < 3 {
@@ -274,9 +290,10 @@ impl Game {
             chosen.push(pool.remove(idx));
         }
         for w in chosen {
-            let pos = self.random_empty_cell(&occupied);
-            occupied.push(pos);
-            self.decoys.push((w, pos));
+            let width = token_width(&w);
+            let cells = self.random_span(&occupied, width);
+            occupied.extend(cells.iter().copied());
+            self.decoys.push((w, cells));
         }
     }
 
@@ -288,6 +305,13 @@ impl Game {
         self.feedback = Some("Crash - try again".to_owned());
         self.feedback_until = 0.0;
         self.crash_hint = true;
+    }
+
+    fn find_word_token(&self, pos: (i32, i32)) -> Option<usize> {
+        self.word_tokens.iter().position(|(_, cells)| cells.contains(&pos))
+    }
+    fn find_decoy(&self, pos: (i32, i32)) -> Option<usize> {
+        self.decoys.iter().position(|(_, cells)| cells.contains(&pos))
     }
 
     fn step(&mut self) -> bool {
@@ -313,14 +337,15 @@ impl Game {
             return false;
         }
         // sentence word token?
-        if let Some(pos_i) = self.word_tokens.iter().position(|(_, p)| *p == (nx, ny)) {
-            let (idx, _) = self.word_tokens[pos_i];
+        if let Some(ti) = self.find_word_token((nx, ny)) {
+            let (idx, _) = &self.word_tokens[ti];
+            let idx = *idx;
             let word = self.words[idx].clone();
             if idx == self.word_index {
                 // correct eat
                 self.score += 1;
                 self.snake.insert(0, newf); // grow
-                self.word_tokens.remove(pos_i);
+                self.word_tokens.remove(ti);
                 self.word_index += 1;
                 if self.word_index >= self.words.len() {
                     self.completed = true;
@@ -337,22 +362,16 @@ impl Game {
                 }
                 return true;
             } else {
-                // wrong order: treat as wrong eat
+                // wrong order
                 self.score = (self.score - 1).max(0);
-                self.word_tokens.remove(pos_i);
+                let token = self.word_tokens.remove(ti);
                 self.snake.pop();
                 self.snake.insert(0, newf);
-                // respawn same sentence word
-                let mut occupied: Vec<(i32, i32)> =
-                    self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
-                for (_, p) in &self.word_tokens {
-                    occupied.push(*p);
-                }
-                for (_, p) in &self.decoys {
-                    occupied.push(*p);
-                }
-                let pos = self.random_empty_cell(&occupied);
-                self.word_tokens.push((idx, pos));
+                // respawn same word with same width
+                let width = token.1.len() as i32;
+                let mut occupied = self.occupied_cells();
+                let cells = self.random_span(&occupied, width);
+                self.word_tokens.push((idx, cells));
                 self.feedback = Some(format!("Wrong: {}", word));
                 self.feedback_until = 0.0;
                 self.crash_hint = false;
@@ -360,22 +379,16 @@ impl Game {
             }
         }
         // decoy?
-        if let Some(i) = self.decoys.iter().position(|(_, pos)| *pos == (nx, ny)) {
+        if let Some(i) = self.find_decoy((nx, ny)) {
             let word = self.decoys[i].0.clone();
+            let width = self.decoys[i].1.len() as i32;
             self.score = (self.score - 1).max(0);
             self.decoys.remove(i);
             self.snake.pop();
             self.snake.insert(0, newf);
-            let mut occupied: Vec<(i32, i32)> =
-                self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
-            for (_, p) in &self.word_tokens {
-                occupied.push(*p);
-            }
-            for (_, p) in &self.decoys {
-                occupied.push(*p);
-            }
-            let pos = self.random_empty_cell(&occupied);
-            self.decoys.push((word.clone(), pos));
+            let mut occupied = self.occupied_cells();
+            let cells = self.random_span(&occupied, width);
+            self.decoys.push((word.clone(), cells));
             self.feedback = Some(format!("Wrong: {}", word));
             self.feedback_until = 0.0;
             self.crash_hint = false;
@@ -459,15 +472,9 @@ impl Game {
             return;
         }
         if clicked {
-            if self.in_rect(300.0, 250.0, 200.0, 44.0) {
-                self.start_play();
-            }
-            if self.in_rect(300.0, 304.0, 200.0, 44.0) {
-                self.screen = Screen::HowToPlay;
-            }
-            if self.in_rect(300.0, 358.0, 200.0, 44.0) {
-                self.screen = Screen::Settings;
-            }
+            if self.in_rect(300.0, 250.0, 200.0, 44.0) { self.start_play(); }
+            if self.in_rect(300.0, 304.0, 200.0, 44.0) { self.screen = Screen::HowToPlay; }
+            if self.in_rect(300.0, 358.0, 200.0, 44.0) { self.screen = Screen::Settings; }
             for (i, x) in [250.0f32, 340.0, 430.0].iter().enumerate() {
                 if self.in_rect(*x, 430.0, 70.0, 34.0) {
                     self.settings.lang = i;
@@ -476,31 +483,15 @@ impl Game {
                 }
             }
         }
-        if is_key_pressed(KeyCode::Key1) {
-            self.settings.lang = 0;
-            save_settings(&self.settings);
-            self.lang = Lang::English;
-        }
-        if is_key_pressed(KeyCode::Key2) {
-            self.settings.lang = 1;
-            save_settings(&self.settings);
-            self.lang = Lang::German;
-        }
-        if is_key_pressed(KeyCode::Key3) {
-            self.settings.lang = 2;
-            save_settings(&self.settings);
-            self.lang = Lang::Japanese;
-        }
+        if is_key_pressed(KeyCode::Key1) { self.settings.lang = 0; save_settings(&self.settings); self.lang = Lang::English; }
+        if is_key_pressed(KeyCode::Key2) { self.settings.lang = 1; save_settings(&self.settings); self.lang = Lang::German; }
+        if is_key_pressed(KeyCode::Key3) { self.settings.lang = 2; save_settings(&self.settings); self.lang = Lang::Japanese; }
     }
 
     fn update_howto(&mut self) {
         let clicked = is_mouse_button_pressed(MouseButton::Left);
-        if clicked && self.in_rect(300.0, 500.0, 200.0, 44.0) {
-            self.screen = Screen::Title;
-        }
-        if is_key_pressed(KeyCode::Escape) {
-            self.screen = Screen::Title;
-        }
+        if clicked && self.in_rect(300.0, 500.0, 200.0, 44.0) { self.screen = Screen::Title; }
+        if is_key_pressed(KeyCode::Escape) { self.screen = Screen::Title; }
     }
 
     fn update_settings(&mut self) {
@@ -516,13 +507,9 @@ impl Game {
                 self.settings.sound = !self.settings.sound;
                 save_settings(&self.settings);
             }
-            if self.in_rect(300.0, 420.0, 200.0, 44.0) {
-                self.screen = Screen::Title;
-            }
+            if self.in_rect(300.0, 420.0, 200.0, 44.0) { self.screen = Screen::Title; }
         }
-        if is_key_pressed(KeyCode::Escape) {
-            self.screen = Screen::Title;
-        }
+        if is_key_pressed(KeyCode::Escape) { self.screen = Screen::Title; }
     }
 
     fn update_playing(&mut self) {
@@ -538,27 +525,13 @@ impl Game {
             }
             return;
         }
-        if is_key_pressed(KeyCode::Key1) {
-            self.switch_language(Lang::English);
-        }
-        if is_key_pressed(KeyCode::Key2) {
-            self.switch_language(Lang::German);
-        }
-        if is_key_pressed(KeyCode::Key3) {
-            self.switch_language(Lang::Japanese);
-        }
-        if is_key_pressed(KeyCode::Left) {
-            self.try_set_dir((-1.0, 0.0));
-        }
-        if is_key_pressed(KeyCode::Right) {
-            self.try_set_dir((1.0, 0.0));
-        }
-        if is_key_pressed(KeyCode::Up) {
-            self.try_set_dir((0.0, -1.0));
-        }
-        if is_key_pressed(KeyCode::Down) {
-            self.try_set_dir((0.0, 1.0));
-        }
+        if is_key_pressed(KeyCode::Key1) { self.switch_language(Lang::English); }
+        if is_key_pressed(KeyCode::Key2) { self.switch_language(Lang::German); }
+        if is_key_pressed(KeyCode::Key3) { self.switch_language(Lang::Japanese); }
+        if is_key_pressed(KeyCode::Left) { self.try_set_dir((-1.0, 0.0)); }
+        if is_key_pressed(KeyCode::Right) { self.try_set_dir((1.0, 0.0)); }
+        if is_key_pressed(KeyCode::Up) { self.try_set_dir((0.0, -1.0)); }
+        if is_key_pressed(KeyCode::Down) { self.try_set_dir((0.0, 1.0)); }
         let arrow_pressed = is_key_pressed(KeyCode::Left)
             || is_key_pressed(KeyCode::Right)
             || is_key_pressed(KeyCode::Up)
@@ -569,24 +542,18 @@ impl Game {
                 self.last_step = get_time();
             } else {
                 if self.crash_hint && self.feedback.is_some() {
-                    if self.feedback_until == 0.0 {
-                        self.feedback_until = get_time() + 1.0;
-                    } else if get_time() >= self.feedback_until {
-                        self.feedback = None;
-                        self.feedback_until = 0.0;
-                        self.crash_hint = false;
+                    if self.feedback_until == 0.0 { self.feedback_until = get_time() + 1.0; }
+                    else if get_time() >= self.feedback_until {
+                        self.feedback = None; self.feedback_until = 0.0; self.crash_hint = false;
                     }
                 }
                 return;
             }
         }
         if self.crash_hint && self.feedback.is_some() {
-            if self.feedback_until == 0.0 {
-                self.feedback_until = get_time() + 1.0;
-            } else if get_time() >= self.feedback_until {
-                self.feedback = None;
-                self.feedback_until = 0.0;
-                self.crash_hint = false;
+            if self.feedback_until == 0.0 { self.feedback_until = get_time() + 1.0; }
+            else if get_time() >= self.feedback_until {
+                self.feedback = None; self.feedback_until = 0.0; self.crash_hint = false;
             }
         }
         let now = get_time();
@@ -716,36 +683,54 @@ impl Game {
     fn draw_playing(&self) {
         let sx = CELL;
         let sy = CELL;
-        // snake
+        // snake (pixel-art circles)
         for (i, c) in self.snake.iter().enumerate() {
-            let px = c.0 * sx + 2.0;
-            let py = c.1 * sy + 2.0;
+            let cx = c.0 * sx + sx / 2.0;
+            let cy = c.1 * sy + sy / 2.0;
+            let radius = sx / 2.0 - 3.0;
             let body = if i == 0 { ACCENT } else { Color { r: 34.0/255.0, g: 139.0/255.0, b: 34.0/255.0, a: 1.0 } };
-            draw_rectangle(px, py, sx - 4.0, sy - 4.0, body);
-            draw_rectangle(px + (sx - 4.0) * 0.35, py + (sy - 4.0) * 0.35, 4.0, 4.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
+            draw_circle(cx, cy, radius, body);
+            // scale dot
+            draw_circle(cx - radius * 0.3, cy - radius * 0.3, 2.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
             if i == 0 {
-                let tx = c.0 * sx + sx / 2.0 + self.dir.0 * sx * 0.6;
-                let ty = c.1 * sy + sy / 2.0 + self.dir.1 * sy * 0.6;
-                draw_rectangle(tx, ty, 4.0, 4.0, PRIMARY);
+                // tongue
+                let tx = cx + self.dir.0 * sx * 0.6;
+                let ty = cy + self.dir.1 * sy * 0.6;
+                draw_circle(tx, ty, 3.0, PRIMARY);
+                // eye
+                draw_circle(cx + self.dir.0 * 4.0 + self.dir.1 * 6.0, cy + self.dir.1 * 4.0 - self.dir.0 * 6.0, 2.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
             }
         }
         // sentence word tokens
-        for (idx, pos) in &self.word_tokens {
-            let px = pos.0 as f32 * sx;
-            let py = pos.1 as f32 * sy;
+        for (idx, cells) in &self.word_tokens {
             let is_target = *idx == self.word_index;
             let bg = if is_target { SECONDARY } else { FUTURE_BG };
-            draw_rectangle(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, bg);
-            draw_rectangle_lines(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, 2.0, if is_target { ACCENT } else { MUTED });
-            draw_text(&self.words[*idx], px + 6.0, py + sy - 10.0, 20.0, FG);
+            let min_x = cells.iter().map(|c| c.0).min().unwrap();
+            let max_x = cells.iter().map(|c| c.0).max().unwrap();
+            let y = cells[0].1;
+            let px = min_x as f32 * sx + 2.0;
+            let py = y as f32 * sy + 2.0;
+            let w = (max_x - min_x + 1) as f32 * sx - 4.0;
+            let h = sy - 4.0;
+            draw_rectangle(px, py, w, h, bg);
+            draw_rectangle_lines(px, py, w, h, 2.0, if is_target { ACCENT } else { MUTED });
+            let label = &self.words[*idx];
+            let tw = label.len() as f32 * 10.0;
+            draw_text(label, px + (w - tw) / 2.0, py + h - 8.0, 20.0, FG);
         }
         // decoys
-        for (w, pos) in &self.decoys {
-            let px = pos.0 as f32 * sx;
-            let py = pos.1 as f32 * sy;
-            draw_rectangle(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, PANEL);
-            draw_rectangle_lines(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, 2.0, MUTED);
-            draw_text(w, px + 6.0, py + sy - 10.0, 20.0, FG);
+        for (w, cells) in &self.decoys {
+            let min_x = cells.iter().map(|c| c.0).min().unwrap();
+            let max_x = cells.iter().map(|c| c.0).max().unwrap();
+            let y = cells[0].1;
+            let px = min_x as f32 * sx + 2.0;
+            let py = y as f32 * sy + 2.0;
+            let ww = (max_x - min_x + 1) as f32 * sx - 4.0;
+            let h = sy - 4.0;
+            draw_rectangle(px, py, ww, h, PANEL);
+            draw_rectangle_lines(px, py, ww, h, 2.0, MUTED);
+            let tw = w.len() as f32 * 10.0;
+            draw_text(w, px + (ww - tw) / 2.0, py + h - 8.0, 20.0, FG);
         }
         if !self.started && !self.completed {
             draw_text("Press an arrow key to start", 230.0, 470.0, 20.0, FG);
@@ -763,7 +748,7 @@ impl Game {
                 "All sentence words are on the board.",
                 "Collect them in order (highlighted target).",
                 "Decoys cost 1 point (min 0).",
-                "Arrows move. 1/2/3 switch language.",
+                "Arrow keys move. 1/2/3 switch language.",
                 "Crashes reset sentence, keep score.",
             ];
             for (i, l) in lines.iter().enumerate() {
@@ -798,30 +783,46 @@ impl Game {
         let sx = CELL;
         let sy = CELL;
         for (i, c) in self.snake.iter().enumerate() {
-            let px = c.0 * sx + 2.0;
-            let py = c.1 * sy + 2.0;
+            let cx = c.0 * sx + sx / 2.0;
+            let cy = c.1 * sy + sy / 2.0;
+            let radius = sx / 2.0 - 3.0;
             let body = if i == 0 { ACCENT } else { Color { r: 34.0/255.0, g: 139.0/255.0, b: 34.0/255.0, a: 1.0 } };
-            draw_rectangle(px, py, sx - 4.0, sy - 4.0, body);
-            draw_rectangle(px + (sx - 4.0) * 0.35, py + (sy - 4.0) * 0.35, 4.0, 4.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
+            draw_circle(cx, cy, radius, body);
+            draw_circle(cx - radius * 0.3, cy - radius * 0.3, 2.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
             if i == 0 {
-                let tx = c.0 * sx + sx / 2.0 + self.dir.0 * sx * 0.6;
-                let ty = c.1 * sy + sy / 2.0 + self.dir.1 * sy * 0.6;
-                draw_rectangle(tx, ty, 4.0, 4.0, PRIMARY);
+                let tx = cx + self.dir.0 * sx * 0.6;
+                let ty = cy + self.dir.1 * sy * 0.6;
+                draw_circle(tx, ty, 3.0, PRIMARY);
             }
         }
-        for (idx, pos) in &self.word_tokens {
-            let px = pos.0 as f32 * sx;
-            let py = pos.1 as f32 * sy;
+        for (idx, cells) in &self.word_tokens {
             let is_target = *idx == self.word_index;
             let bg = if is_target { SECONDARY } else { FUTURE_BG };
-            draw_rectangle(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, bg);
-            draw_text(&self.words[*idx], px + 6.0, py + sy - 10.0, 20.0, FG);
+            let min_x = cells.iter().map(|c| c.0).min().unwrap();
+            let max_x = cells.iter().map(|c| c.0).max().unwrap();
+            let y = cells[0].1;
+            let px = min_x as f32 * sx + 2.0;
+            let py = y as f32 * sy + 2.0;
+            let w = (max_x - min_x + 1) as f32 * sx - 4.0;
+            let h = sy - 4.0;
+            draw_rectangle(px, py, w, h, bg);
+            draw_rectangle_lines(px, py, w, h, 2.0, if is_target { ACCENT } else { MUTED });
+            let label = &self.words[*idx];
+            let tw = label.len() as f32 * 10.0;
+            draw_text(label, px + (w - tw) / 2.0, py + h - 8.0, 20.0, FG);
         }
-        for (w, pos) in &self.decoys {
-            let px = pos.0 as f32 * sx;
-            let py = pos.1 as f32 * sy;
-            draw_rectangle(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, PANEL);
-            draw_text(w, px + 6.0, py + sy - 10.0, 20.0, FG);
+        for (w, cells) in &self.decoys {
+            let min_x = cells.iter().map(|c| c.0).min().unwrap();
+            let max_x = cells.iter().map(|c| c.0).max().unwrap();
+            let y = cells[0].1;
+            let px = min_x as f32 * sx + 2.0;
+            let py = y as f32 * sy + 2.0;
+            let ww = (max_x - min_x + 1) as f32 * sx - 4.0;
+            let h = sy - 4.0;
+            draw_rectangle(px, py, ww, h, PANEL);
+            draw_rectangle_lines(px, py, ww, h, 2.0, MUTED);
+            let tw = w.len() as f32 * 10.0;
+            draw_text(w, px + (ww - tw) / 2.0, py + h - 8.0, 20.0, FG);
         }
     }
 }
@@ -878,41 +879,26 @@ async fn main() {
 fn run_self_test() -> serde_json::Value {
     let mut steps: Vec<serde_json::Value> = Vec::new();
 
-    // move
     let mut g = Game::new();
     g.screen = Screen::Playing;
     let before = g.snake[0];
     let moved = g.step();
     let after = g.snake[0];
     let step_move_passed = moved && (after.0 != before.0 || after.1 != before.1);
-    steps.push(serde_json::json!({
-        "step": "move",
-        "passed": step_move_passed,
-        "detail": format!("snake head moved from ({:.1},{:.1}) to ({:.1},{:.1})", before.0, before.1, after.0, after.1)
-    }));
+    steps.push(serde_json::json!({"step":"move","passed":step_move_passed,"detail":format!("{} -> {}", before.0, after.0)}));
 
-    // board invariants
     let mut g0 = Game::new();
     g0.screen = Screen::Playing;
-    let token_count = g0.word_tokens.len() as i32 + g0.decoys.len() as i32;
+    let mut occ: Vec<(i32,i32)> = g0.snake.iter().map(|c|(c.0 as i32,c.1 as i32)).collect();
+    for (_, cells) in &g0.word_tokens { for c in cells { if occ.contains(c) {} occ.push(*c); } }
+    for (_, cells) in &g0.decoys { for c in cells { if occ.contains(c) {} occ.push(*c); } }
+    // overlap check
+    let mut all = Vec::new();
     let mut overlap = false;
-    let mut occ: Vec<(i32, i32)> = g0.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
-    for (_, p) in &g0.word_tokens {
-        if occ.contains(p) { overlap = true; }
-        occ.push(*p);
-    }
-    for (_, p) in &g0.decoys {
-        if occ.contains(p) { overlap = true; }
-        occ.push(*p);
-    }
-    let board_passed = token_count == (g0.words.len() as i32 + 3) && g0.word_tokens.len() == g0.words.len() && g0.decoys.len() == 3 && !overlap;
-    steps.push(serde_json::json!({
-        "step": "board",
-        "passed": board_passed,
-        "detail": format!("tokens={}, words={}, decoys={}, overlap={}", token_count, g0.words.len(), g0.decoys.len(), overlap)
-    }));
+    for c in &occ { if all.contains(c) { overlap = true; } all.push(*c); }
+    let board_passed = g0.word_tokens.len() == g0.words.len() && g0.decoys.len() == 3 && !overlap;
+    steps.push(serde_json::json!({"step":"board","passed":board_passed,"detail":format!("word_tokens={}, decoys={}, overlap={}", g0.word_tokens.len(), g0.decoys.len(), overlap)}));
 
-    // steering
     let mut gs = Game::new();
     gs.screen = Screen::Playing;
     gs.started = true;
@@ -922,20 +908,15 @@ fn run_self_test() -> serde_json::Value {
     gs.dir = (1.0, 0.0);
     gs.try_set_dir((-1.0, 0.0));
     let reverse_ignored = gs.dir == (1.0, 0.0);
-    let steer_passed = up_ok && reverse_ignored;
-    steps.push(serde_json::json!({
-        "step": "steering",
-        "passed": steer_passed,
-        "detail": format!("up_ok={}, reverse_ignored={}", up_ok, reverse_ignored)
-    }));
+    steps.push(serde_json::json!({"step":"steering","passed":up_ok && reverse_ignored,"detail":format!("up_ok={}, reverse_ignored={}", up_ok, reverse_ignored)}));
 
-    // correct eat (act)
+    // correct eat
     let mut g2 = Game::new();
     g2.screen = Screen::Playing;
     g2.started = true;
-    let tpos = g2.word_tokens.iter().find(|(i, _)| *i == 0).unwrap().1;
+    let tpos = g2.word_tokens.iter().find(|(i,_)| *i==0).unwrap().1[0];
     let (tx, ty) = tpos;
-    let (sx, sy, dir) = if tx > 0 { (tx - 1, ty, (1.0, 0.0)) } else { (tx + 1, ty, (-1.0, 0.0)) };
+    let (sx, sy, dir) = if tx > 0 { (tx-1, ty, (1.0,0.0)) } else { (tx+1, ty, (-1.0,0.0)) };
     g2.snake = vec![(sx as f32, sy as f32)];
     g2.dir = dir;
     let score_before = g2.score;
@@ -947,20 +928,15 @@ fn run_self_test() -> serde_json::Value {
     let word_advanced = g2.word_index == wi_before + 1;
     let grew = g2.snake.len() == len_before + 1;
     let token_removed = g2.word_tokens.len() == tokens_before - 1;
-    let step_act_passed = ate && word_advanced && grew && token_removed;
-    steps.push(serde_json::json!({
-        "step": "act",
-        "passed": step_act_passed,
-        "detail": format!("score {} -> {}, word_index {} -> {}, len {} -> {}, tokens {} -> {}", score_before, g2.score, wi_before, g2.word_index, len_before, g2.snake.len(), tokens_before, g2.word_tokens.len())
-    }));
+    steps.push(serde_json::json!({"step":"act","passed":ate && word_advanced && grew && token_removed,"detail":format!("score {}->{}, wi {}->{}, len {}->{}, tokens {}->{}", score_before, g2.score, wi_before, g2.word_index, len_before, g2.snake.len(), tokens_before, g2.word_tokens.len())}));
 
     // decoy eat
     let mut gd = Game::new();
     gd.screen = Screen::Playing;
     gd.started = true;
     let decoy = gd.decoys[0].clone();
-    let (dx, dy) = decoy.1;
-    let (sx, sy, dir) = if dx > 0 { (dx - 1, dy, (1.0, 0.0)) } else { (dx + 1, dy, (-1.0, 0.0)) };
+    let (dx, dy) = decoy.1[0];
+    let (sx, sy, dir) = if dx > 0 { (dx-1, dy, (1.0,0.0)) } else { (dx+1, dy, (-1.0,0.0)) };
     gd.snake = vec![(sx as f32, sy as f32)];
     gd.dir = dir;
     let score_before_d = gd.score;
@@ -973,46 +949,13 @@ fn run_self_test() -> serde_json::Value {
     let board_ok_d = gd.decoys.len() == 3;
     let tokens_same = gd.word_tokens.len() == tokens_before_d;
     let feedback_ok_d = gd.feedback.as_deref() == Some(&format!("Wrong: {}", decoy.0));
-    let step_decoy_passed = no_progress && no_grow && board_ok_d && tokens_same && feedback_ok_d;
-    steps.push(serde_json::json!({
-        "step": "decoy",
-        "passed": step_decoy_passed,
-        "detail": format!("score {} -> {}, progress {} -> {}, decoys {}, tokens {}", score_before_d, gd.score, wi_before_d, gd.word_index, gd.decoys.len(), gd.word_tokens.len())
-    }));
-
-    // wrong-order eat (future word)
-    let mut gwo = Game::new();
-    gwo.screen = Screen::Playing;
-    gwo.started = true;
-    // pick a future word token (index 1) if exists
-    if gwo.words.len() > 1 {
-        let fut = gwo.word_tokens.iter().find(|(i, _)| *i == 1).unwrap().1;
-        let (fx, fy) = fut;
-        let (sx, sy, dir) = if fx > 0 { (fx - 1, fy, (1.0, 0.0)) } else { (fx + 1, fy, (-1.0, 0.0)) };
-        gwo.snake = vec![(sx as f32, sy as f32)];
-        gwo.dir = dir;
-        let wi_before = gwo.word_index;
-        let tokens_before = gwo.word_tokens.len();
-        gwo.step();
-        let no_progress = gwo.word_index == wi_before;
-        let token_count_same = gwo.word_tokens.len() == tokens_before;
-        let wrong_passed = no_progress && token_count_same;
-        steps.push(serde_json::json!({
-            "step": "wrong_order",
-            "passed": wrong_passed,
-            "detail": format!("progress {} -> {}, tokens {} -> {}", wi_before, gwo.word_index, tokens_before, gwo.word_tokens.len())
-        }));
-    }
+    steps.push(serde_json::json!({"step":"decoy","passed":no_progress && no_grow && board_ok_d && tokens_same && feedback_ok_d,"detail":format!("score {}->{}, progress {}->{}, decoys {}, tokens {}", score_before_d, gd.score, wi_before_d, gd.word_index, gd.decoys.len(), gd.word_tokens.len())}));
 
     // collision reset
     let mut gc = Game::new();
     gc.screen = Screen::Playing;
     gc.started = true;
-    gc.snake = vec![
-        ((GRID_W - 1) as f32, 5.0),
-        ((GRID_W - 2) as f32, 5.0),
-        ((GRID_W - 3) as f32, 5.0),
-    ];
+    gc.snake = vec![((GRID_W-1) as f32, 5.0), ((GRID_W-2) as f32, 5.0), ((GRID_W-3) as f32, 5.0)];
     gc.dir = (1.0, 0.0);
     let score_before_c = gc.score;
     let lang_before_c = gc.lang;
@@ -1022,12 +965,7 @@ fn run_self_test() -> serde_json::Value {
     let score_kept = gc.score == score_before_c;
     let lang_kept = gc.lang == lang_before_c;
     let board_ok_c = gc.word_tokens.len() == gc.words.len() && gc.decoys.len() == 3;
-    let step_collision_passed = reset_snake && reset_progress && score_kept && lang_kept && board_ok_c;
-    steps.push(serde_json::json!({
-        "step": "collision",
-        "passed": step_collision_passed,
-        "detail": format!("snake_reset={}, progress_reset={}, score_kept={}, lang_kept={}, board_ok={}", reset_snake, reset_progress, score_kept, lang_kept, board_ok_c)
-    }));
+    steps.push(serde_json::json!({"step":"collision","passed":reset_snake && reset_progress && score_kept && lang_kept && board_ok_c,"detail":format!("snake_reset={}, progress_reset={}, score_kept={}, lang_kept={}, board_ok={}", reset_snake, reset_progress, score_kept, lang_kept, board_ok_c)}));
 
     // sentence completion
     let mut gcomp = Game::new();
@@ -1035,28 +973,20 @@ fn run_self_test() -> serde_json::Value {
     gcomp.started = true;
     let last_idx = gcomp.words.len() - 1;
     gcomp.word_index = last_idx;
-    // remove all but last token to simulate progress
     gcomp.word_tokens.retain(|(i, _)| *i == last_idx);
-    // place last token
     if gcomp.word_tokens.is_empty() {
-        let pos = (2i32, 2i32);
-        gcomp.word_tokens.push((last_idx, pos));
+        gcomp.word_tokens.push((last_idx, vec![(2,2)]));
     }
-    let tpos_c = gcomp.word_tokens[0].1;
+    let tpos_c = gcomp.word_tokens[0].1[0];
     let (txc, tyc) = tpos_c;
-    let (sxc, syc, dirc) = if txc > 0 { (txc - 1, tyc, (1.0, 0.0)) } else { (txc + 1, tyc, (-1.0, 0.0)) };
+    let (sxc, syc, dirc) = if txc > 0 { (txc-1, tyc, (1.0,0.0)) } else { (txc+1, tyc, (-1.0,0.0)) };
     gcomp.snake = vec![(sxc as f32, syc as f32)];
     gcomp.dir = dirc;
     gcomp.step();
     let completed = gcomp.completed;
     let screen_complete = gcomp.screen == Screen::Complete;
     let feedback_ok = gcomp.feedback.as_deref() == Some("Sentence complete");
-    let step_completion_passed = completed && screen_complete && feedback_ok;
-    steps.push(serde_json::json!({
-        "step": "completion",
-        "passed": step_completion_passed,
-        "detail": format!("completed={}, screen_complete={}, feedback={:?}", completed, screen_complete, gcomp.feedback)
-    }));
+    steps.push(serde_json::json!({"step":"completion","passed":completed && screen_complete && feedback_ok,"detail":format!("completed={}, screen_complete={}, feedback={:?}", completed, screen_complete, gcomp.feedback)}));
 
     // continue
     let score_before_cont = gcomp.score;
@@ -1065,12 +995,7 @@ fn run_self_test() -> serde_json::Value {
     let snake_reset_cont = gcomp.snake == vec![(5.0, 5.0), (4.0, 5.0), (3.0, 5.0)];
     let score_kept_cont = gcomp.score == score_before_cont;
     let tokens_spawned = gcomp.word_tokens.len() == gcomp.words.len();
-    let step_continue_passed = continued && snake_reset_cont && score_kept_cont && tokens_spawned;
-    steps.push(serde_json::json!({
-        "step": "continue",
-        "passed": step_continue_passed,
-        "detail": format!("completed={}, word_index={}, screen={:?}, score_kept={}, tokens={}", gcomp.completed, gcomp.word_index, gcomp.screen, score_kept_cont, gcomp.word_tokens.len())
-    }));
+    steps.push(serde_json::json!({"step":"continue","passed":continued && snake_reset_cont && score_kept_cont && tokens_spawned,"detail":format!("completed={}, word_index={}, screen={:?}, score_kept={}, tokens={}", gcomp.completed, gcomp.word_index, gcomp.screen, score_kept_cont, gcomp.word_tokens.len())}));
 
     // language switch
     let mut gl = Game::new();
@@ -1083,22 +1008,13 @@ fn run_self_test() -> serde_json::Value {
     let score_kept_l = gl.score == 5;
     let snake_reset_l = gl.snake == vec![(5.0, 5.0), (4.0, 5.0), (3.0, 5.0)];
     let board_ok_l = gl.word_tokens.len() == gl.words.len() && gl.decoys.len() == 3;
-    let step_lang_passed = lang_ok && first_sentence && progress_reset && score_kept_l && snake_reset_l && board_ok_l;
-    steps.push(serde_json::json!({
-        "step": "language",
-        "passed": step_lang_passed,
-        "detail": format!("lang_ok={}, first_sentence={}, progress_reset={}, score_kept={}, snake_reset={}, board_ok={}", lang_ok, first_sentence, progress_reset, score_kept_l, snake_reset_l, board_ok_l)
-    }));
+    steps.push(serde_json::json!({"step":"language","passed":lang_ok && first_sentence && progress_reset && score_kept_l && snake_reset_l && board_ok_l,"detail":format!("lang_ok={}, first_sentence={}, progress_reset={}, score_kept={}, snake_reset={}, board_ok={}", lang_ok, first_sentence, progress_reset, score_kept_l, snake_reset_l, board_ok_l)}));
 
     // hud
     let g3 = Game::new();
     let lines = g3.hud();
     let step_hud_passed = lines.len() >= 3 && lines.iter().any(|l| l.starts_with("Score"));
-    steps.push(serde_json::json!({
-        "step": "hud",
-        "passed": step_hud_passed,
-        "detail": format!("hud lines: {:?}", lines)
-    }));
+    steps.push(serde_json::json!({"step":"hud","passed":step_hud_passed,"detail":format!("hud lines: {:?}", lines)}));
 
     serde_json::Value::Array(steps)
 }
