@@ -4,8 +4,9 @@
 use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
 
-const GRID_W: i32 = 30;
-const GRID_H: i32 = 20;
+const GRID_W: i32 = 20;
+const GRID_H: i32 = 12;
+const CELL: f32 = 40.0;
 
 // ---------- colors (Pixel Art / arcade palette) ----------
 const BG: Color = Color { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 1.0 };
@@ -15,6 +16,7 @@ const SECONDARY: Color = Color { r: 37.0 / 255.0, g: 99.0 / 255.0, b: 235.0 / 25
 const ACCENT: Color = Color { r: 34.0 / 255.0, g: 197.0 / 255.0, b: 94.0 / 255.0, a: 1.0 };
 const FG: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
 const MUTED: Color = Color { r: 148.0 / 255.0, g: 163.0 / 255.0, b: 184.0 / 255.0, a: 1.0 };
+const FUTURE_BG: Color = Color { r: 71.0 / 255.0, g: 85.0 / 255.0, b: 105.0 / 255.0, a: 1.0 };
 
 // ---------- language data ----------
 
@@ -49,8 +51,6 @@ fn lang_name(lang: Lang) -> &'static str {
 
 fn sentences(lang: Lang) -> Vec<Vec<String>> {
     match lang {
-        // Known limitation: Japanese glyphs may require a font with CJK
-        // support; the default macroquad font may not render them.
         Lang::English => vec![
             vec!["the".into(), "cat".into(), "sat".into(), "on".into(), "the".into(), "mat".into()],
             vec!["a".into(), "dog".into(), "ran".into(), "in".into(), "the".into(), "park".into()],
@@ -84,14 +84,9 @@ struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self {
-            lang: 0,
-            speed: 1,
-            sound: false,
-        }
+        Self { lang: 0, speed: 1, sound: false }
     }
 }
-
 fn load_settings() -> Settings {
     std::fs::read_to_string("word_snake_settings.json")
         .ok()
@@ -137,7 +132,8 @@ struct Game {
     word_index: usize,
     snake: Vec<(f32, f32)>,
     dir: (f32, f32),
-    target_pos: Option<(i32, i32)>,
+    // (sentence word index, position)
+    word_tokens: Vec<(usize, (i32, i32))>,
     decoys: Vec<(String, (i32, i32))>,
     score: i32,
     started: bool,
@@ -167,9 +163,9 @@ impl Game {
             sentence_index: 0,
             words,
             word_index: 0,
-            snake: vec![(8.0, 5.0), (7.0, 5.0), (6.0, 5.0)],
+            snake: vec![(5.0, 5.0), (4.0, 5.0), (3.0, 5.0)],
             dir: (1.0, 0.0),
-            target_pos: None,
+            word_tokens: Vec::new(),
             decoys: Vec::new(),
             score: 0,
             started: false,
@@ -190,13 +186,12 @@ impl Game {
             _ => 0.3,
         }
     }
-
     fn settings_lang(&self) -> Lang {
         lang_from_index(self.settings.lang)
     }
 
     fn reset_snake(&mut self) {
-        self.snake = vec![(8.0, 5.0), (7.0, 5.0), (6.0, 5.0)];
+        self.snake = vec![(5.0, 5.0), (4.0, 5.0), (3.0, 5.0)];
         self.dir = (1.0, 0.0);
         self.started = false;
         self.last_step = 0.0;
@@ -219,17 +214,18 @@ impl Game {
         self.tutorial_overlay = !self.seen_tutorial;
     }
 
-    fn decoy_candidates(&self, target: &str) -> Vec<String> {
+
+    fn decoy_candidates(&self, _target: &str) -> Vec<String> {
         let mut out = Vec::new();
         for s in &self.sentences {
             for w in s {
-                if w != target && !out.contains(w) {
+                if !out.contains(w) {
                     out.push(w.clone());
                 }
             }
         }
         for w in fallback_pool(self.lang) {
-            if w != target && !out.contains(&w) {
+            if !out.contains(&w) {
                 out.push(w);
             }
         }
@@ -247,19 +243,21 @@ impl Game {
     }
 
     fn spawn_board(&mut self) {
-        self.target_pos = None;
+        self.word_tokens.clear();
         self.decoys.clear();
         if self.completed || self.word_index >= self.words.len() {
             return;
         }
-        let target_word = self.words[self.word_index].clone();
         let mut occupied: Vec<(i32, i32)> =
             self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
-        let tpos = self.random_empty_cell(&occupied);
-        occupied.push(tpos);
-        self.target_pos = Some(tpos);
-
-        let candidates = self.decoy_candidates(&target_word);
+        // place all sentence words
+        for (i, _w) in self.words.iter().enumerate() {
+            let pos = self.random_empty_cell(&occupied);
+            occupied.push(pos);
+            self.word_tokens.push((i, pos));
+        }
+        // decoys
+        let candidates = self.decoy_candidates("");
         let mut chosen: Vec<String> = Vec::new();
         let mut pool = candidates.clone();
         while chosen.len() < 3 {
@@ -287,7 +285,7 @@ impl Game {
         self.word_index = 0;
         self.completed = false;
         self.spawn_board();
-        self.feedback = Some("Crash — try again".to_owned());
+        self.feedback = Some("Crash - try again".to_owned());
         self.feedback_until = 0.0;
         self.crash_hint = true;
     }
@@ -314,32 +312,50 @@ impl Game {
             self.collide_reset();
             return false;
         }
-        // target?
-        if let Some(tpos) = self.target_pos {
-            if tpos == (nx, ny) {
+        // sentence word token?
+        if let Some(pos_i) = self.word_tokens.iter().position(|(_, p)| *p == (nx, ny)) {
+            let (idx, _) = self.word_tokens[pos_i];
+            let word = self.words[idx].clone();
+            if idx == self.word_index {
+                // correct eat
                 self.score += 1;
                 self.snake.insert(0, newf); // grow
+                self.word_tokens.remove(pos_i);
                 self.word_index += 1;
                 if self.word_index >= self.words.len() {
                     self.completed = true;
-                    self.target_pos = None;
+                    self.word_tokens.clear();
                     self.decoys.clear();
                     self.feedback = Some("Sentence complete".to_owned());
                     self.feedback_until = f64::INFINITY;
                     self.crash_hint = false;
                     self.screen = Screen::Complete;
                 } else {
-                    // keep decoys in place; spawn only new target
-                    let mut occupied: Vec<(i32, i32)> =
-                        self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
-                    for (_, p) in &self.decoys {
-                        occupied.push(*p);
-                    }
-                    self.target_pos = Some(self.random_empty_cell(&occupied));
                     self.feedback = Some("Correct!".to_owned());
                     self.feedback_until = 0.0;
                     self.crash_hint = false;
                 }
+                return true;
+            } else {
+                // wrong order: treat as wrong eat
+                self.score = (self.score - 1).max(0);
+                self.word_tokens.remove(pos_i);
+                self.snake.pop();
+                self.snake.insert(0, newf);
+                // respawn same sentence word
+                let mut occupied: Vec<(i32, i32)> =
+                    self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
+                for (_, p) in &self.word_tokens {
+                    occupied.push(*p);
+                }
+                for (_, p) in &self.decoys {
+                    occupied.push(*p);
+                }
+                let pos = self.random_empty_cell(&occupied);
+                self.word_tokens.push((idx, pos));
+                self.feedback = Some(format!("Wrong: {}", word));
+                self.feedback_until = 0.0;
+                self.crash_hint = false;
                 return true;
             }
         }
@@ -350,11 +366,10 @@ impl Game {
             self.decoys.remove(i);
             self.snake.pop();
             self.snake.insert(0, newf);
-            // respawn the eaten decoy on a new empty cell
             let mut occupied: Vec<(i32, i32)> =
                 self.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
-            if let Some(tp) = self.target_pos {
-                occupied.push(tp);
+            for (_, p) in &self.word_tokens {
+                occupied.push(*p);
             }
             for (_, p) in &self.decoys {
                 occupied.push(*p);
@@ -404,6 +419,8 @@ impl Game {
         }
         if self.sentence_index + 1 < self.sentences.len() {
             self.sentence_index += 1;
+        } else {
+            self.sentence_index = 0;
         }
         self.words = self.sentences[self.sentence_index].clone();
         self.word_index = 0;
@@ -422,7 +439,6 @@ impl Game {
 
     fn update(&mut self) {
         self.mouse = mouse_position();
-
         match self.screen {
             Screen::Title => self.update_title(),
             Screen::HowToPlay => self.update_howto(),
@@ -434,7 +450,6 @@ impl Game {
 
     fn update_title(&mut self) {
         let clicked = is_mouse_button_pressed(MouseButton::Left);
-        // first-run overlay dismiss
         if self.tutorial_overlay {
             if clicked || is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter) {
                 self.tutorial_overlay = false;
@@ -453,7 +468,6 @@ impl Game {
             if self.in_rect(300.0, 358.0, 200.0, 44.0) {
                 self.screen = Screen::Settings;
             }
-            // language selectors
             for (i, x) in [250.0f32, 340.0, 430.0].iter().enumerate() {
                 if self.in_rect(*x, 430.0, 70.0, 34.0) {
                     self.settings.lang = i;
@@ -462,7 +476,6 @@ impl Game {
                 }
             }
         }
-        // keyboard shortcuts
         if is_key_pressed(KeyCode::Key1) {
             self.settings.lang = 0;
             save_settings(&self.settings);
@@ -493,14 +506,12 @@ impl Game {
     fn update_settings(&mut self) {
         let clicked = is_mouse_button_pressed(MouseButton::Left);
         if clicked {
-            // speed buttons
             for (i, x) in [220.0f32, 320.0, 420.0].iter().enumerate() {
                 if self.in_rect(*x, 260.0, 80.0, 40.0) {
                     self.settings.speed = i;
                     save_settings(&self.settings);
                 }
             }
-            // sound toggle
             if self.in_rect(300.0, 320.0, 200.0, 40.0) {
                 self.settings.sound = !self.settings.sound;
                 save_settings(&self.settings);
@@ -515,7 +526,6 @@ impl Game {
     }
 
     fn update_playing(&mut self) {
-        // tutorial overlay dismiss
         if self.tutorial_overlay {
             if is_mouse_button_pressed(MouseButton::Left)
                 || is_key_pressed(KeyCode::Space)
@@ -526,10 +536,8 @@ impl Game {
                 self.seen_tutorial = true;
                 save_seen();
             }
-            // still allow movement? no, wait
             return;
         }
-
         if is_key_pressed(KeyCode::Key1) {
             self.switch_language(Lang::English);
         }
@@ -539,7 +547,6 @@ impl Game {
         if is_key_pressed(KeyCode::Key3) {
             self.switch_language(Lang::Japanese);
         }
-
         if is_key_pressed(KeyCode::Left) {
             self.try_set_dir((-1.0, 0.0));
         }
@@ -552,7 +559,6 @@ impl Game {
         if is_key_pressed(KeyCode::Down) {
             self.try_set_dir((0.0, 1.0));
         }
-
         let arrow_pressed = is_key_pressed(KeyCode::Left)
             || is_key_pressed(KeyCode::Right)
             || is_key_pressed(KeyCode::Up)
@@ -562,7 +568,6 @@ impl Game {
                 self.started = true;
                 self.last_step = get_time();
             } else {
-                // crash timer still
                 if self.crash_hint && self.feedback.is_some() {
                     if self.feedback_until == 0.0 {
                         self.feedback_until = get_time() + 1.0;
@@ -575,7 +580,6 @@ impl Game {
                 return;
             }
         }
-
         if self.crash_hint && self.feedback.is_some() {
             if self.feedback_until == 0.0 {
                 self.feedback_until = get_time() + 1.0;
@@ -585,7 +589,6 @@ impl Game {
                 self.crash_hint = false;
             }
         }
-
         let now = get_time();
         if now - self.last_step >= self.step_interval() {
             self.last_step = now;
@@ -602,19 +605,6 @@ impl Game {
         if clicked && self.in_rect(300.0, 470.0, 200.0, 44.0) {
             self.continue_sentence();
         }
-        if is_key_pressed(KeyCode::Key1) {
-            self.switch_language(Lang::English);
-        }
-        if is_key_pressed(KeyCode::Key2) {
-            self.switch_language(Lang::German);
-        }
-        if is_key_pressed(KeyCode::Key3) {
-            self.switch_language(Lang::Japanese);
-        }
-    }
-
-    fn sentence(&self) -> String {
-        self.words.join(" ")
     }
 
     fn hud(&self) -> Vec<String> {
@@ -625,6 +615,8 @@ impl Game {
         for (i, w) in self.words.iter().enumerate() {
             if i < self.word_index {
                 parts.push(format!("[{}]", w));
+            } else if i == self.word_index {
+                parts.push(format!(">{}<", w));
             } else {
                 parts.push(w.clone());
             }
@@ -650,12 +642,7 @@ impl Game {
     fn draw_button(&self, x: f32, y: f32, w: f32, h: f32, label: &str, base: Color) {
         let hover = self.in_rect(x, y, w, h);
         let c = if hover {
-            Color {
-                r: (base.r + 0.15).min(1.0),
-                g: (base.g + 0.15).min(1.0),
-                b: (base.b + 0.15).min(1.0),
-                a: 1.0,
-            }
+            Color { r: (base.r + 0.15).min(1.0), g: (base.g + 0.15).min(1.0), b: (base.b + 0.15).min(1.0), a: 1.0 }
         } else {
             base
         };
@@ -667,7 +654,7 @@ impl Game {
 
     fn draw_title(&self) {
         draw_text("WORD SNAKE", 230.0, 120.0, 48.0, ACCENT);
-        draw_text("Eat the right words to build a sentence", 180.0, 160.0, 20.0, MUTED);
+        draw_text("Collect the words in order to build a sentence", 150.0, 160.0, 18.0, MUTED);
         self.draw_button(300.0, 250.0, 200.0, 44.0, "PLAY", PRIMARY);
         self.draw_button(300.0, 304.0, 200.0, 44.0, "HOW TO PLAY", SECONDARY);
         self.draw_button(300.0, 358.0, 200.0, 44.0, "SETTINGS", PANEL);
@@ -682,11 +669,11 @@ impl Game {
             draw_rectangle_lines(80.0, 120.0, 640.0, 360.0, 2.0, ACCENT);
             draw_text("Welcome to Word Snake!", 220.0, 170.0, 28.0, ACCENT);
             let lines = [
-                "Guide the snake to eat the TARGET word in order.",
-                "Avoid decoys (score -1, floor 0).",
-                "Complete the sentence, then press Space/Enter.",
+                "All sentence words are scattered on the board.",
+                "Collect them in order to complete the sentence.",
+                "Decoys cost 1 point (min 0).",
                 "Arrow keys move. 1/2/3 switch language.",
-                "Crashes reset the sentence but keep score.",
+                "Crashes reset the sentence, keep score.",
             ];
             for (i, l) in lines.iter().enumerate() {
                 draw_text(l, 120.0, 220.0 + i as f32 * 32.0, 20.0, FG);
@@ -698,13 +685,13 @@ impl Game {
     fn draw_howto(&self) {
         draw_text("HOW TO PLAY", 280.0, 80.0, 40.0, ACCENT);
         let lines = [
-            "1. Read the sentence at the bottom HUD.",
-            "2. Move with arrow keys. Game starts on first arrow.",
-            "3. Eat the highlighted TARGET word to progress.",
-            "4. Eating a decoy costs 1 point (min 0).",
-            "5. Complete the sentence -> press Space/Enter.",
+            "1. Read the sentence in the HUD.",
+            "2. All sentence words are on the board.",
+            "3. Collect them in order (highlighted target).",
+            "4. Decoys cost 1 point (min 0).",
+            "5. Complete sentence -> Space/Enter.",
             "6. 1/2/3 switch English/German/Japanese.",
-            "7. Crashes reset snake + sentence, keep score.",
+            "7. Crashes reset sentence, keep score.",
         ];
         for (i, l) in lines.iter().enumerate() {
             draw_text(l, 120.0, 150.0 + i as f32 * 34.0, 20.0, FG);
@@ -727,58 +714,55 @@ impl Game {
     }
 
     fn draw_playing(&self) {
-        let step_x = 800.0 / GRID_W as f32;
-        let step_y = 600.0 / GRID_H as f32;
-        // snake (pixel-art: green body, yellow scale dots, red tongue on head)
+        let sx = CELL;
+        let sy = CELL;
+        // snake
         for (i, c) in self.snake.iter().enumerate() {
-            let px = c.0 * step_x + 1.0;
-            let py = c.1 * step_y + 1.0;
+            let px = c.0 * sx + 2.0;
+            let py = c.1 * sy + 2.0;
             let body = if i == 0 { ACCENT } else { Color { r: 34.0/255.0, g: 139.0/255.0, b: 34.0/255.0, a: 1.0 } };
-            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, body);
-            // yellow scale dot
-            draw_rectangle(px + (step_x - 2.0) * 0.35, py + (step_y - 2.0) * 0.35, 2.0, 2.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
+            draw_rectangle(px, py, sx - 4.0, sy - 4.0, body);
+            draw_rectangle(px + (sx - 4.0) * 0.35, py + (sy - 4.0) * 0.35, 4.0, 4.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
             if i == 0 {
-                // red tongue
-                let tx = c.0 * step_x + step_x / 2.0 + self.dir.0 * step_x * 0.6;
-                let ty = c.1 * step_y + step_y / 2.0 + self.dir.1 * step_y * 0.6;
-                draw_rectangle(tx, ty, 2.0, 2.0, PRIMARY);
-                // eye
-                draw_rectangle(px + (step_x - 2.0) * 0.65, py + (step_y - 2.0) * 0.25, 2.0, 2.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+                let tx = c.0 * sx + sx / 2.0 + self.dir.0 * sx * 0.6;
+                let ty = c.1 * sy + sy / 2.0 + self.dir.1 * sy * 0.6;
+                draw_rectangle(tx, ty, 4.0, 4.0, PRIMARY);
             }
         }
-        // target
-        if let Some(tpos) = self.target_pos {
-            let px = tpos.0 as f32 * step_x;
-            let py = tpos.1 as f32 * step_y;
-            draw_rectangle(px, py, step_x, step_y, SECONDARY);
-            if self.word_index < self.words.len() {
-                draw_text(&self.words[self.word_index], px + 2.0, py + step_y - 4.0, 14.0, FG);
-            }
+        // sentence word tokens
+        for (idx, pos) in &self.word_tokens {
+            let px = pos.0 as f32 * sx;
+            let py = pos.1 as f32 * sy;
+            let is_target = *idx == self.word_index;
+            let bg = if is_target { SECONDARY } else { FUTURE_BG };
+            draw_rectangle(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, bg);
+            draw_rectangle_lines(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, 2.0, if is_target { ACCENT } else { MUTED });
+            draw_text(&self.words[*idx], px + 6.0, py + sy - 10.0, 20.0, FG);
         }
         // decoys
         for (w, pos) in &self.decoys {
-            let px = pos.0 as f32 * step_x;
-            let py = pos.1 as f32 * step_y;
-            draw_rectangle(px, py, step_x, step_y, PANEL);
-            draw_rectangle_lines(px, py, step_x, step_y, 1.0, MUTED);
-            draw_text(w, px + 2.0, py + step_y - 4.0, 14.0, FG);
+            let px = pos.0 as f32 * sx;
+            let py = pos.1 as f32 * sy;
+            draw_rectangle(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, PANEL);
+            draw_rectangle_lines(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, 2.0, MUTED);
+            draw_text(w, px + 6.0, py + sy - 10.0, 20.0, FG);
         }
         if !self.started && !self.completed {
-            draw_text("Press an arrow key to start", 260.0, 575.0, 20.0, FG);
+            draw_text("Press an arrow key to start", 230.0, 470.0, 20.0, FG);
         }
-        // hud panel
-        draw_rectangle(0.0, 0.0, 800.0, 70.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 });
+        // hud panel (bottom)
+        draw_rectangle(0.0, 480.0, 800.0, 120.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.7 });
         for (i, line) in self.hud().iter().enumerate() {
-            draw_text(line, 10.0, 20.0 + i as f32 * 18.0, 16.0, FG);
+            draw_text(line, 10.0, 500.0 + i as f32 * 20.0, 18.0, FG);
         }
         if self.tutorial_overlay {
             draw_rectangle(80.0, 120.0, 640.0, 360.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.88 });
             draw_rectangle_lines(80.0, 120.0, 640.0, 360.0, 2.0, ACCENT);
             draw_text("How to Play", 300.0, 160.0, 28.0, ACCENT);
             let lines = [
-                "Guide snake to eat TARGET word in order.",
+                "All sentence words are on the board.",
+                "Collect them in order (highlighted target).",
                 "Decoys cost 1 point (min 0).",
-                "Complete sentence -> Space/Enter.",
                 "Arrows move. 1/2/3 switch language.",
                 "Crashes reset sentence, keep score.",
             ];
@@ -790,14 +774,12 @@ impl Game {
     }
 
     fn draw_complete(&self) {
-        // dim board behind
         self.draw_playing_board_only();
         draw_rectangle(0.0, 0.0, 800.0, 600.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.6 });
-        // panel
         draw_rectangle(180.0, 150.0, 440.0, 300.0, PANEL);
         draw_rectangle_lines(180.0, 150.0, 440.0, 300.0, 2.0, ACCENT);
         draw_text("Sentence Complete!", 260.0, 200.0, 32.0, ACCENT);
-        draw_text(&self.sentence(), 200.0, 250.0, 20.0, FG);
+        draw_text(&self.words.join(" "), 200.0, 250.0, 20.0, FG);
         draw_text(&format!("Score: {}", self.score), 330.0, 290.0, 24.0, FG);
         if self.sentence_index + 1 < self.sentences.len() {
             draw_text(
@@ -807,41 +789,39 @@ impl Game {
                 18.0,
                 MUTED,
             );
-        } else {
-            draw_text("All sentences done - looping", 230.0, 330.0, 18.0, MUTED);
         }
         draw_text("Press Space/Enter to continue", 230.0, 380.0, 20.0, FG);
         self.draw_button(300.0, 470.0, 200.0, 44.0, "CONTINUE", PRIMARY);
     }
 
     fn draw_playing_board_only(&self) {
-        let step_x = 800.0 / GRID_W as f32;
-        let step_y = 600.0 / GRID_H as f32;
+        let sx = CELL;
+        let sy = CELL;
         for (i, c) in self.snake.iter().enumerate() {
-            let px = c.0 * step_x + 1.0;
-            let py = c.1 * step_y + 1.0;
+            let px = c.0 * sx + 2.0;
+            let py = c.1 * sy + 2.0;
             let body = if i == 0 { ACCENT } else { Color { r: 34.0/255.0, g: 139.0/255.0, b: 34.0/255.0, a: 1.0 } };
-            draw_rectangle(px, py, step_x - 2.0, step_y - 2.0, body);
-            draw_rectangle(px + (step_x - 2.0) * 0.35, py + (step_y - 2.0) * 0.35, 2.0, 2.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
+            draw_rectangle(px, py, sx - 4.0, sy - 4.0, body);
+            draw_rectangle(px + (sx - 4.0) * 0.35, py + (sy - 4.0) * 0.35, 4.0, 4.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
             if i == 0 {
-                let tx = c.0 * step_x + step_x / 2.0 + self.dir.0 * step_x * 0.6;
-                let ty = c.1 * step_y + step_y / 2.0 + self.dir.1 * step_y * 0.6;
-                draw_rectangle(tx, ty, 2.0, 2.0, PRIMARY);
+                let tx = c.0 * sx + sx / 2.0 + self.dir.0 * sx * 0.6;
+                let ty = c.1 * sy + sy / 2.0 + self.dir.1 * sy * 0.6;
+                draw_rectangle(tx, ty, 4.0, 4.0, PRIMARY);
             }
         }
-        if let Some(tpos) = self.target_pos {
-            let px = tpos.0 as f32 * step_x;
-            let py = tpos.1 as f32 * step_y;
-            draw_rectangle(px, py, step_x, step_y, SECONDARY);
-            if self.word_index < self.words.len() {
-                draw_text(&self.words[self.word_index], px + 2.0, py + step_y - 4.0, 14.0, FG);
-            }
+        for (idx, pos) in &self.word_tokens {
+            let px = pos.0 as f32 * sx;
+            let py = pos.1 as f32 * sy;
+            let is_target = *idx == self.word_index;
+            let bg = if is_target { SECONDARY } else { FUTURE_BG };
+            draw_rectangle(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, bg);
+            draw_text(&self.words[*idx], px + 6.0, py + sy - 10.0, 20.0, FG);
         }
         for (w, pos) in &self.decoys {
-            let px = pos.0 as f32 * step_x;
-            let py = pos.1 as f32 * step_y;
-            draw_rectangle(px, py, step_x, step_y, PANEL);
-            draw_text(w, px + 2.0, py + step_y - 4.0, 14.0, FG);
+            let px = pos.0 as f32 * sx;
+            let py = pos.1 as f32 * sy;
+            draw_rectangle(px + 2.0, py + 2.0, sx - 4.0, sy - 4.0, PANEL);
+            draw_text(w, px + 6.0, py + sy - 10.0, 20.0, FG);
         }
     }
 }
@@ -912,28 +892,24 @@ fn run_self_test() -> serde_json::Value {
     }));
 
     // board invariants
-    let g0 = Game::new();
-    let g0 = { let mut x = g0; x.screen = Screen::Playing; x };
-    let token_count = (g0.target_pos.is_some() as i32) + g0.decoys.len() as i32;
+    let mut g0 = Game::new();
+    g0.screen = Screen::Playing;
+    let token_count = g0.word_tokens.len() as i32 + g0.decoys.len() as i32;
     let mut overlap = false;
     let mut occ: Vec<(i32, i32)> = g0.snake.iter().map(|c| (c.0 as i32, c.1 as i32)).collect();
-    if let Some(tp) = g0.target_pos {
-        if occ.contains(&tp) {
-            overlap = true;
-        }
-        occ.push(tp);
-    }
-    for (_, p) in &g0.decoys {
-        if occ.contains(p) {
-            overlap = true;
-        }
+    for (_, p) in &g0.word_tokens {
+        if occ.contains(p) { overlap = true; }
         occ.push(*p);
     }
-    let board_passed = token_count == 4 && g0.decoys.len() == 3 && g0.target_pos.is_some() && !overlap;
+    for (_, p) in &g0.decoys {
+        if occ.contains(p) { overlap = true; }
+        occ.push(*p);
+    }
+    let board_passed = token_count == (g0.words.len() as i32 + 3) && g0.word_tokens.len() == g0.words.len() && g0.decoys.len() == 3 && !overlap;
     steps.push(serde_json::json!({
         "step": "board",
         "passed": board_passed,
-        "detail": format!("tokens={}, decoys={}, overlap={}", token_count, g0.decoys.len(), overlap)
+        "detail": format!("tokens={}, words={}, decoys={}, overlap={}", token_count, g0.words.len(), g0.decoys.len(), overlap)
     }));
 
     // steering
@@ -957,30 +933,25 @@ fn run_self_test() -> serde_json::Value {
     let mut g2 = Game::new();
     g2.screen = Screen::Playing;
     g2.started = true;
-    let tpos = g2.target_pos.unwrap();
+    let tpos = g2.word_tokens.iter().find(|(i, _)| *i == 0).unwrap().1;
     let (tx, ty) = tpos;
-    let (sx, sy, dir) = if tx > 0 {
-        (tx - 1, ty, (1.0, 0.0))
-    } else {
-        (tx + 1, ty, (-1.0, 0.0))
-    };
+    let (sx, sy, dir) = if tx > 0 { (tx - 1, ty, (1.0, 0.0)) } else { (tx + 1, ty, (-1.0, 0.0)) };
     g2.snake = vec![(sx as f32, sy as f32)];
     g2.dir = dir;
     let score_before = g2.score;
     let wi_before = g2.word_index;
     let len_before = g2.snake.len();
-    let decoys_before = g2.decoys.clone();
+    let tokens_before = g2.word_tokens.len();
     g2.step();
     let ate = g2.score == score_before + 1;
     let word_advanced = g2.word_index == wi_before + 1;
     let grew = g2.snake.len() == len_before + 1;
-    // decoys should not all refresh: at least one original decoy position remains
-    let kept_decoy = g2.decoys.iter().any(|d| decoys_before.iter().any(|o| o.1 == d.1));
-    let step_act_passed = ate && word_advanced && grew && kept_decoy;
+    let token_removed = g2.word_tokens.len() == tokens_before - 1;
+    let step_act_passed = ate && word_advanced && grew && token_removed;
     steps.push(serde_json::json!({
         "step": "act",
         "passed": step_act_passed,
-        "detail": format!("score {} -> {}, word_index {} -> {}, len {} -> {}, kept_decoy={}", score_before, g2.score, wi_before, g2.word_index, len_before, g2.snake.len(), kept_decoy)
+        "detail": format!("score {} -> {}, word_index {} -> {}, len {} -> {}, tokens {} -> {}", score_before, g2.score, wi_before, g2.word_index, len_before, g2.snake.len(), tokens_before, g2.word_tokens.len())
     }));
 
     // decoy eat
@@ -989,29 +960,49 @@ fn run_self_test() -> serde_json::Value {
     gd.started = true;
     let decoy = gd.decoys[0].clone();
     let (dx, dy) = decoy.1;
-    let (sx, sy, dir) = if dx > 0 {
-        (dx - 1, dy, (1.0, 0.0))
-    } else {
-        (dx + 1, dy, (-1.0, 0.0))
-    };
+    let (sx, sy, dir) = if dx > 0 { (dx - 1, dy, (1.0, 0.0)) } else { (dx + 1, dy, (-1.0, 0.0)) };
     gd.snake = vec![(sx as f32, sy as f32)];
     gd.dir = dir;
     let score_before_d = gd.score;
     let wi_before_d = gd.word_index;
     let len_before_d = gd.snake.len();
+    let tokens_before_d = gd.word_tokens.len();
     gd.step();
     let no_progress = gd.word_index == wi_before_d;
     let no_grow = gd.snake.len() == len_before_d;
     let board_ok_d = gd.decoys.len() == 3;
+    let tokens_same = gd.word_tokens.len() == tokens_before_d;
     let feedback_ok_d = gd.feedback.as_deref() == Some(&format!("Wrong: {}", decoy.0));
-    // respawned decoy should be the eaten word
-    let respawned = gd.decoys.iter().any(|d| d.0 == decoy.0);
-    let step_decoy_passed = no_progress && no_grow && board_ok_d && feedback_ok_d && respawned;
+    let step_decoy_passed = no_progress && no_grow && board_ok_d && tokens_same && feedback_ok_d;
     steps.push(serde_json::json!({
         "step": "decoy",
         "passed": step_decoy_passed,
-        "detail": format!("score {} -> {}, progress {} -> {}, decoys {}, respawned={}", score_before_d, gd.score, wi_before_d, gd.word_index, gd.decoys.len(), respawned)
+        "detail": format!("score {} -> {}, progress {} -> {}, decoys {}, tokens {}", score_before_d, gd.score, wi_before_d, gd.word_index, gd.decoys.len(), gd.word_tokens.len())
     }));
+
+    // wrong-order eat (future word)
+    let mut gwo = Game::new();
+    gwo.screen = Screen::Playing;
+    gwo.started = true;
+    // pick a future word token (index 1) if exists
+    if gwo.words.len() > 1 {
+        let fut = gwo.word_tokens.iter().find(|(i, _)| *i == 1).unwrap().1;
+        let (fx, fy) = fut;
+        let (sx, sy, dir) = if fx > 0 { (fx - 1, fy, (1.0, 0.0)) } else { (fx + 1, fy, (-1.0, 0.0)) };
+        gwo.snake = vec![(sx as f32, sy as f32)];
+        gwo.dir = dir;
+        let wi_before = gwo.word_index;
+        let tokens_before = gwo.word_tokens.len();
+        gwo.step();
+        let no_progress = gwo.word_index == wi_before;
+        let token_count_same = gwo.word_tokens.len() == tokens_before;
+        let wrong_passed = no_progress && token_count_same;
+        steps.push(serde_json::json!({
+            "step": "wrong_order",
+            "passed": wrong_passed,
+            "detail": format!("progress {} -> {}, tokens {} -> {}", wi_before, gwo.word_index, tokens_before, gwo.word_tokens.len())
+        }));
+    }
 
     // collision reset
     let mut gc = Game::new();
@@ -1026,11 +1017,11 @@ fn run_self_test() -> serde_json::Value {
     let score_before_c = gc.score;
     let lang_before_c = gc.lang;
     gc.step();
-    let reset_snake = gc.snake == vec![(8.0, 5.0), (7.0, 5.0), (6.0, 5.0)];
+    let reset_snake = gc.snake == vec![(5.0, 5.0), (4.0, 5.0), (3.0, 5.0)];
     let reset_progress = gc.word_index == 0;
     let score_kept = gc.score == score_before_c;
     let lang_kept = gc.lang == lang_before_c;
-    let board_ok_c = gc.target_pos.is_some() && gc.decoys.len() == 3;
+    let board_ok_c = gc.word_tokens.len() == gc.words.len() && gc.decoys.len() == 3;
     let step_collision_passed = reset_snake && reset_progress && score_kept && lang_kept && board_ok_c;
     steps.push(serde_json::json!({
         "step": "collision",
@@ -1044,14 +1035,16 @@ fn run_self_test() -> serde_json::Value {
     gcomp.started = true;
     let last_idx = gcomp.words.len() - 1;
     gcomp.word_index = last_idx;
-    gcomp.spawn_board();
-    let tpos_c = gcomp.target_pos.unwrap();
+    // remove all but last token to simulate progress
+    gcomp.word_tokens.retain(|(i, _)| *i == last_idx);
+    // place last token
+    if gcomp.word_tokens.is_empty() {
+        let pos = (2i32, 2i32);
+        gcomp.word_tokens.push((last_idx, pos));
+    }
+    let tpos_c = gcomp.word_tokens[0].1;
     let (txc, tyc) = tpos_c;
-    let (sxc, syc, dirc) = if txc > 0 {
-        (txc - 1, tyc, (1.0, 0.0))
-    } else {
-        (txc + 1, tyc, (-1.0, 0.0))
-    };
+    let (sxc, syc, dirc) = if txc > 0 { (txc - 1, tyc, (1.0, 0.0)) } else { (txc + 1, tyc, (-1.0, 0.0)) };
     gcomp.snake = vec![(sxc as f32, syc as f32)];
     gcomp.dir = dirc;
     gcomp.step();
@@ -1069,13 +1062,14 @@ fn run_self_test() -> serde_json::Value {
     let score_before_cont = gcomp.score;
     gcomp.continue_sentence();
     let continued = !gcomp.completed && gcomp.word_index == 0 && gcomp.screen == Screen::Playing;
-    let snake_reset_cont = gcomp.snake == vec![(8.0, 5.0), (7.0, 5.0), (6.0, 5.0)];
+    let snake_reset_cont = gcomp.snake == vec![(5.0, 5.0), (4.0, 5.0), (3.0, 5.0)];
     let score_kept_cont = gcomp.score == score_before_cont;
-    let step_continue_passed = continued && snake_reset_cont && score_kept_cont;
+    let tokens_spawned = gcomp.word_tokens.len() == gcomp.words.len();
+    let step_continue_passed = continued && snake_reset_cont && score_kept_cont && tokens_spawned;
     steps.push(serde_json::json!({
         "step": "continue",
         "passed": step_continue_passed,
-        "detail": format!("completed={}, word_index={}, screen={:?}, score_kept={}", gcomp.completed, gcomp.word_index, gcomp.screen, score_kept_cont)
+        "detail": format!("completed={}, word_index={}, screen={:?}, score_kept={}, tokens={}", gcomp.completed, gcomp.word_index, gcomp.screen, score_kept_cont, gcomp.word_tokens.len())
     }));
 
     // language switch
@@ -1087,8 +1081,8 @@ fn run_self_test() -> serde_json::Value {
     let first_sentence = gl.words == sentences(Lang::German)[0];
     let progress_reset = gl.word_index == 0;
     let score_kept_l = gl.score == 5;
-    let snake_reset_l = gl.snake == vec![(8.0, 5.0), (7.0, 5.0), (6.0, 5.0)];
-    let board_ok_l = gl.target_pos.is_some() && gl.decoys.len() == 3;
+    let snake_reset_l = gl.snake == vec![(5.0, 5.0), (4.0, 5.0), (3.0, 5.0)];
+    let board_ok_l = gl.word_tokens.len() == gl.words.len() && gl.decoys.len() == 3;
     let step_lang_passed = lang_ok && first_sentence && progress_reset && score_kept_l && snake_reset_l && board_ok_l;
     steps.push(serde_json::json!({
         "step": "language",
