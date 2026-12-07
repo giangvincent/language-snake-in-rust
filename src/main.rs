@@ -5,18 +5,197 @@ use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
 
 const GRID_W: i32 = 20;
-const GRID_H: i32 = 12;
-const CELL: f32 = 40.0;
+const GRID_H: i32 = 20;
+const TILE: f32 = 8.0; // nokia pixels per tile
+const PX: f32 = 3.0;   // screen pixels per nokia pixel
+const CELL: f32 = TILE * PX; // 24 screen px per tile
+const BOARD_X: f32 = 20.0;
+const BOARD_Y: f32 = 40.0; // room for top score row
 
-// ---------- colors (Pixel Art / arcade palette) ----------
-const BG: Color = Color { r: 15.0 / 255.0, g: 23.0 / 255.0, b: 42.0 / 255.0, a: 1.0 };
-const PANEL: Color = Color { r: 31.0 / 255.0, g: 24.0 / 255.0, b: 41.0 / 255.0, a: 1.0 };
-const PRIMARY: Color = Color { r: 220.0 / 255.0, g: 38.0 / 255.0, b: 38.0 / 255.0, a: 1.0 };
-const SECONDARY: Color = Color { r: 37.0 / 255.0, g: 99.0 / 255.0, b: 235.0 / 255.0, a: 1.0 };
-const ACCENT: Color = Color { r: 34.0 / 255.0, g: 197.0 / 255.0, b: 94.0 / 255.0, a: 1.0 };
-const FG: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
-const MUTED: Color = Color { r: 148.0 / 255.0, g: 163.0 / 255.0, b: 184.0 / 255.0, a: 1.0 };
-const FUTURE_BG: Color = Color { r: 71.0 / 255.0, g: 85.0 / 255.0, b: 105.0 / 255.0, a: 1.0 };
+// ---------- colors (Nokia LCD / Game Boy palette) ----------
+// #9BBC0F #8BAC0F #306230 #0F380F
+const LCD_LIGHT: Color = Color { r: 155.0 / 255.0, g: 188.0 / 255.0, b: 15.0 / 255.0, a: 1.0 };  // #9BBC0F bg
+const LCD_MID: Color = Color { r: 139.0 / 255.0, g: 172.0 / 255.0, b: 15.0 / 255.0, a: 1.0 };    // #8BAC0F grid
+const LCD_DARK: Color = Color { r: 48.0 / 255.0, g: 98.0 / 255.0, b: 48.0 / 255.0, a: 1.0 };     // #306230
+const LCD_DARKEST: Color = Color { r: 15.0 / 255.0, g: 56.0 / 255.0, b: 15.0 / 255.0, a: 1.0 };  // #0F380F snake/fg
+
+const BG: Color = LCD_LIGHT;
+
+// ---------- tiny 5x7 dotted font (glyphs for digits, A-Z, space, colon, dash, brackets, < >) ----------
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    // each row is 5 bits, MSB on left (bit 4)
+    match ch {
+        '0' => [0b01110,0b10001,0b10011,0b10101,0b11001,0b10001,0b01110],
+        '1' => [0b00100,0b01100,0b00100,0b00100,0b00100,0b00100,0b01110],
+        '2' => [0b01110,0b10001,0b00001,0b00010,0b00100,0b01000,0b11111],
+        '3' => [0b11110,0b00001,0b00001,0b01110,0b00001,0b00001,0b11110],
+        '4' => [0b00010,0b00110,0b01010,0b10010,0b11111,0b00010,0b00010],
+        '5' => [0b11111,0b10000,0b11110,0b00001,0b00001,0b10001,0b01110],
+        '6' => [0b00110,0b01000,0b10000,0b11110,0b10001,0b10001,0b01110],
+        '7' => [0b11111,0b00001,0b00010,0b00100,0b01000,0b01000,0b01000],
+        '8' => [0b01110,0b10001,0b10001,0b01110,0b10001,0b10001,0b01110],
+        '9' => [0b01110,0b10001,0b10001,0b01111,0b00001,0b00010,0b01100],
+        'A' => [0b01110,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001],
+        'B' => [0b11110,0b10001,0b10001,0b11110,0b10001,0b10001,0b11110],
+        'C' => [0b01110,0b10001,0b10000,0b10000,0b10000,0b10001,0b01110],
+        'D' => [0b11100,0b10010,0b10001,0b10001,0b10001,0b10010,0b11100],
+        'E' => [0b11111,0b10000,0b10000,0b11110,0b10000,0b10000,0b11111],
+        'F' => [0b11111,0b10000,0b10000,0b11110,0b10000,0b10000,0b10000],
+        'G' => [0b01110,0b10001,0b10000,0b10111,0b10001,0b10001,0b01110],
+        'H' => [0b10001,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001],
+        'I' => [0b01110,0b00100,0b00100,0b00100,0b00100,0b00100,0b01110],
+        'J' => [0b00111,0b00010,0b00010,0b00010,0b00010,0b10010,0b01100],
+        'K' => [0b10001,0b10010,0b10100,0b11000,0b10100,0b10010,0b10001],
+        'L' => [0b10000,0b10000,0b10000,0b10000,0b10000,0b10000,0b11111],
+        'M' => [0b10001,0b11011,0b10101,0b10101,0b10001,0b10001,0b10001],
+        'N' => [0b10001,0b11001,0b10101,0b10011,0b10001,0b10001,0b10001],
+        'O' => [0b01110,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110],
+        'P' => [0b11110,0b10001,0b10001,0b11110,0b10000,0b10000,0b10000],
+        'Q' => [0b01110,0b10001,0b10001,0b10001,0b10101,0b10010,0b01101],
+        'R' => [0b11110,0b10001,0b10001,0b11110,0b10100,0b10010,0b10001],
+        'S' => [0b01111,0b10000,0b10000,0b01110,0b00001,0b00001,0b11110],
+        'T' => [0b11111,0b00100,0b00100,0b00100,0b00100,0b00100,0b00100],
+        'U' => [0b10001,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110],
+        'V' => [0b10001,0b10001,0b10001,0b10001,0b10001,0b01010,0b00100],
+        'W' => [0b10001,0b10001,0b10001,0b10101,0b10101,0b10101,0b01010],
+        'X' => [0b10001,0b10001,0b01010,0b00100,0b01010,0b10001,0b10001],
+        'Y' => [0b10001,0b10001,0b01010,0b00100,0b00100,0b00100,0b00100],
+        'Z' => [0b11111,0b00001,0b00010,0b00100,0b01000,0b10000,0b11111],
+        ':' => [0b00000,0b00100,0b00100,0b00000,0b00100,0b00100,0b00000],
+        '-' => [0b00000,0b00000,0b00000,0b11111,0b00000,0b00000,0b00000],
+        '[' => [0b01110,0b01000,0b01000,0b01000,0b01000,0b01000,0b01110],
+        ']' => [0b01110,0b00010,0b00010,0b00010,0b00010,0b00010,0b01110],
+        '<' => [0b00010,0b00100,0b01000,0b10000,0b01000,0b00100,0b00010],
+        '>' => [0b01000,0b00100,0b00010,0b00001,0b00010,0b00100,0b01000],
+        ' ' => [0b00000,0b00000,0b00000,0b00000,0b00000,0b00000,0b00000],
+        _ => [0b00000,0b00000,0b00000,0b00000,0b00000,0b00000,0b00000],
+    }
+}
+
+fn has_dot_glyph(ch: char) -> bool {
+    matches!(ch.to_ascii_uppercase(), '0'..='9'|'A'..='Z'|':'|'-'|'['|']'|'<'|'>'|' ')
+}
+
+fn draw_dot_text(text: &str, x: f32, y: f32, scale: f32, color: Color) {
+    // 5x7 dotted font, 1px gap between chars; fallback to built-in font for unsupported chars
+    if text.chars().any(|c| !has_dot_glyph(c)) {
+        draw_text(text, x, y + 7.0 * scale, 7.0 * scale + 4.0, color);
+        return;
+    }
+    let mut cx = x;
+    for ch in text.chars() {
+        let g = glyph_5x7(ch.to_ascii_uppercase());
+        for (row, bits) in g.iter().enumerate() {
+            for col in 0..5 {
+                if (bits >> (4 - col)) & 1 == 1 {
+                    draw_rectangle(cx + col as f32 * scale, y + row as f32 * scale, scale, scale, color);
+                }
+            }
+        }
+        cx += 6.0 * scale; // 5px glyph + 1px gap
+    }
+}
+
+fn dot_text_width(text: &str, scale: f32) -> f32 {
+    if text.is_empty() { return 0.0; }
+    text.chars().count() as f32 * 6.0 * scale - scale
+}
+
+fn draw_nokia_grid() {
+    // faint 1px grid in LCD_MID across the board
+    for gx in 0..=GRID_W {
+        let x = BOARD_X + gx as f32 * CELL;
+        draw_line(x, BOARD_Y, x, BOARD_Y + GRID_H as f32 * CELL, 1.0, LCD_MID);
+    }
+    for gy in 0..=GRID_H {
+        let y = BOARD_Y + gy as f32 * CELL;
+        draw_line(BOARD_X, y, BOARD_X + GRID_W as f32 * CELL, y, 1.0, LCD_MID);
+    }
+}
+
+fn draw_snake_block(cell: (f32, f32), color: Color, cut_tl: bool, cut_tr: bool, cut_bl: bool, cut_br: bool) {
+    // solid block filling a tile, with optional 1px corner cuts (rounded look)
+    let x = BOARD_X + cell.0 * CELL;
+    let y = BOARD_Y + cell.1 * CELL;
+    let s = CELL;
+    let p = PX; // 1 "nokia pixel" = PX screen pixels
+    // main body
+    draw_rectangle(x, y, s, s, color);
+    // cut corners by painting bg
+    if cut_tl { draw_rectangle(x, y, p, p, BG); }
+    if cut_tr { draw_rectangle(x + s - p, y, p, p, BG); }
+    if cut_bl { draw_rectangle(x, y + s - p, p, p, BG); }
+    if cut_br { draw_rectangle(x + s - p, y + s - p, p, p, BG); }
+}
+
+fn draw_snake_segment(cell: (f32, f32), color: Color, width_px: f32) {
+    // tapered segment: width_px in nokia pixels (8 full, 6 mid, 4 small), centered
+    let x = BOARD_X + cell.0 * CELL;
+    let y = BOARD_Y + cell.1 * CELL;
+    let s = CELL;
+    let inset = (TILE - width_px) / 2.0 * PX;
+    // rounded corners: cut 1px at the outer corners of the inset rect
+    let rx = x + inset;
+    let ry = y + inset;
+    let rw = s - inset * 2.0;
+    let rh = s - inset * 2.0;
+    draw_rectangle(rx, ry, rw, rh, color);
+    let p = PX;
+    // corner cuts on the inset block
+    draw_rectangle(rx, ry, p, p, BG);
+    draw_rectangle(rx + rw - p, ry, p, p, BG);
+    draw_rectangle(rx, ry + rh - p, p, p, BG);
+    draw_rectangle(rx + rw - p, ry + rh - p, p, p, BG);
+}
+
+fn draw_snake_head(cell: (f32, f32), dir: (f32, f32), color: Color) {
+    let x = BOARD_X + cell.0 * CELL;
+    let y = BOARD_Y + cell.1 * CELL;
+    let s = CELL;
+    let p = PX;
+    draw_rectangle(x, y, s, s, color);
+    // round 4 corners
+    draw_rectangle(x, y, p, p, BG);
+    draw_rectangle(x + s - p, y, p, p, BG);
+    draw_rectangle(x, y + s - p, p, p, BG);
+    draw_rectangle(x + s - p, y + s - p, p, p, BG);
+    // eyes: 2x2 (nokia px) in background color, placed based on direction
+    // place eyes in the front half
+    let (e1x, e1y, e2x, e2y) = if dir == (1.0, 0.0) {
+        // facing right: eyes on right side, top and bottom
+        (4.0, 1.0, 4.0, 5.0)
+    } else if dir == (-1.0, 0.0) {
+        (2.0, 1.0, 2.0, 5.0)
+    } else if dir == (0.0, -1.0) {
+        (1.0, 1.0, 5.0, 1.0)
+    } else {
+        // facing down (or default)
+        (1.0, 5.0, 5.0, 5.0)
+    };
+    draw_rectangle(x + e1x * p, y + e1y * p, 2.0 * p, 2.0 * p, BG);
+    draw_rectangle(x + e2x * p, y + e2y * p, 2.0 * p, 2.0 * p, BG);
+}
+
+fn draw_food_cross(cell: (i32, i32), frame: usize, color: Color) {
+    // 4x4 cross/plus shape centered in 8x8 tile, blinks between 2 frames
+    // frame 0: plus; frame 1: slightly offset/alternate (blink)
+    let x = BOARD_X + cell.0 as f32 * CELL;
+    let y = BOARD_Y + cell.1 as f32 * CELL;
+    let p = PX;
+    if frame % 2 == 0 {
+        // plus: vertical bar (2 wide x 4 tall) + horizontal bar (4 wide x 2 tall) centered
+        // center in 8x8: offset 2,2
+        draw_rectangle(x + 3.0 * p, y + 2.0 * p, 2.0 * p, 4.0 * p, color);
+        draw_rectangle(x + 2.0 * p, y + 3.0 * p, 4.0 * p, 2.0 * p, color);
+    } else {
+        // blink frame: hollow/smaller cross (just the center 2x2 + tips)
+        draw_rectangle(x + 3.0 * p, y + 3.0 * p, 2.0 * p, 2.0 * p, color);
+        draw_rectangle(x + 3.0 * p, y + 1.0 * p, 2.0 * p, 1.0 * p, color);
+        draw_rectangle(x + 3.0 * p, y + 6.0 * p, 2.0 * p, 1.0 * p, color);
+        draw_rectangle(x + 1.0 * p, y + 3.0 * p, 1.0 * p, 2.0 * p, color);
+        draw_rectangle(x + 6.0 * p, y + 3.0 * p, 1.0 * p, 2.0 * p, color);
+    }
+}
 
 // ---------- language data ----------
 
@@ -75,7 +254,10 @@ fn fallback_pool(lang: Lang) -> Vec<String> {
 }
 
 fn token_width(word: &str) -> i32 {
-    if word.chars().count() > 5 { 2 } else { 1 }
+    // width in tiles; keep words readable on 8px-tile grid
+    let chars = word.chars().count() as i32;
+    // each char roughly 4px wide in our tiny font => chars*4 px => ceil(chars*4/8) tiles, min 2
+    ((chars * 4 + 7) / 8).max(2)
 }
 
 // ---------- settings ----------
@@ -471,12 +653,15 @@ impl Game {
             }
             return;
         }
+        let bx = (screen_width() - 200.0) / 2.0;
         if clicked {
-            if self.in_rect(300.0, 250.0, 200.0, 44.0) { self.start_play(); }
-            if self.in_rect(300.0, 304.0, 200.0, 44.0) { self.screen = Screen::HowToPlay; }
-            if self.in_rect(300.0, 358.0, 200.0, 44.0) { self.screen = Screen::Settings; }
-            for (i, x) in [250.0f32, 340.0, 430.0].iter().enumerate() {
-                if self.in_rect(*x, 430.0, 70.0, 34.0) {
+            if self.in_rect(bx, 170.0, 200.0, 40.0) { self.start_play(); }
+            if self.in_rect(bx, 220.0, 200.0, 40.0) { self.screen = Screen::HowToPlay; }
+            if self.in_rect(bx, 270.0, 200.0, 40.0) { self.screen = Screen::Settings; }
+            let start_x = (screen_width() - (3.0 * 70.0 + 2.0 * 10.0)) / 2.0;
+            for i in 0..3 {
+                let x = start_x + i as f32 * 80.0;
+                if self.in_rect(x, 360.0, 70.0, 34.0) {
                     self.settings.lang = i;
                     save_settings(&self.settings);
                     self.lang = lang_from_index(i);
@@ -490,24 +675,28 @@ impl Game {
 
     fn update_howto(&mut self) {
         let clicked = is_mouse_button_pressed(MouseButton::Left);
-        if clicked && self.in_rect(300.0, 500.0, 200.0, 44.0) { self.screen = Screen::Title; }
+        let bx = (screen_width() - 200.0) / 2.0;
+        if clicked && self.in_rect(bx, 420.0, 200.0, 44.0) { self.screen = Screen::Title; }
         if is_key_pressed(KeyCode::Escape) { self.screen = Screen::Title; }
     }
 
     fn update_settings(&mut self) {
         let clicked = is_mouse_button_pressed(MouseButton::Left);
+        let bx = (screen_width() - 200.0) / 2.0;
         if clicked {
-            for (i, x) in [220.0f32, 320.0, 420.0].iter().enumerate() {
-                if self.in_rect(*x, 260.0, 80.0, 40.0) {
+            let start_x = (screen_width() - (3.0 * 90.0 + 2.0 * 10.0)) / 2.0;
+            for i in 0..3 {
+                let x = start_x + i as f32 * 100.0;
+                if self.in_rect(x, 150.0, 90.0, 40.0) {
                     self.settings.speed = i;
                     save_settings(&self.settings);
                 }
             }
-            if self.in_rect(300.0, 320.0, 200.0, 40.0) {
+            if self.in_rect(bx, 260.0, 200.0, 40.0) {
                 self.settings.sound = !self.settings.sound;
                 save_settings(&self.settings);
             }
-            if self.in_rect(300.0, 420.0, 200.0, 44.0) { self.screen = Screen::Title; }
+            if self.in_rect(bx, 360.0, 200.0, 44.0) { self.screen = Screen::Title; }
         }
         if is_key_pressed(KeyCode::Escape) { self.screen = Screen::Title; }
     }
@@ -569,7 +758,10 @@ impl Game {
             return;
         }
         let clicked = is_mouse_button_pressed(MouseButton::Left);
-        if clicked && self.in_rect(300.0, 470.0, 200.0, 44.0) {
+        let bw = GRID_W as f32 * CELL;
+        let bx = BOARD_X + (bw - 200.0) / 2.0;
+        let by = BOARD_Y + 80.0 + 200.0 + 20.0;
+        if clicked && self.in_rect(bx, by, 200.0, 40.0) {
             self.continue_sentence();
         }
     }
@@ -608,221 +800,304 @@ impl Game {
 
     fn draw_button(&self, x: f32, y: f32, w: f32, h: f32, label: &str, base: Color) {
         let hover = self.in_rect(x, y, w, h);
-        let c = if hover {
-            Color { r: (base.r + 0.15).min(1.0), g: (base.g + 0.15).min(1.0), b: (base.b + 0.15).min(1.0), a: 1.0 }
-        } else {
-            base
-        };
+        let c = if hover { LCD_DARK } else { base };
         draw_rectangle(x, y, w, h, c);
-        draw_rectangle_lines(x, y, w, h, 2.0, FG);
-        let tw = label.len() as f32 * 9.0;
-        draw_text(label, x + (w - tw) / 2.0, y + h / 2.0 + 6.0, 20.0, FG);
+        draw_rectangle_lines(x, y, w, h, 2.0, LCD_DARKEST);
+        let tw = dot_text_width(label, 2.0);
+        draw_dot_text(label, x + (w - tw) / 2.0, y + (h - 14.0) / 2.0, 2.0, LCD_DARKEST);
     }
 
     fn draw_title(&self) {
-        draw_text("WORD SNAKE", 230.0, 120.0, 48.0, ACCENT);
-        draw_text("Collect the words in order to build a sentence", 150.0, 160.0, 18.0, MUTED);
-        self.draw_button(300.0, 250.0, 200.0, 44.0, "PLAY", PRIMARY);
-        self.draw_button(300.0, 304.0, 200.0, 44.0, "HOW TO PLAY", SECONDARY);
-        self.draw_button(300.0, 358.0, 200.0, 44.0, "SETTINGS", PANEL);
-        draw_text("Language:", 230.0, 420.0, 20.0, FG);
+        let title = "WORD SNAKE";
+        let tw = dot_text_width(title, 4.0);
+        draw_dot_text(title, (screen_width() - tw) / 2.0, 60.0, 4.0, LCD_DARKEST);
+        draw_dot_text("COLLECT WORDS IN ORDER", (screen_width() - dot_text_width("COLLECT WORDS IN ORDER", 2.0)) / 2.0, 110.0, 2.0, LCD_DARK);
+        let bx = (screen_width() - 200.0) / 2.0;
+        self.draw_button(bx, 170.0, 200.0, 40.0, "PLAY", LCD_MID);
+        self.draw_button(bx, 220.0, 200.0, 40.0, "HOW TO PLAY", LCD_MID);
+        self.draw_button(bx, 270.0, 200.0, 40.0, "SETTINGS", LCD_MID);
+        draw_dot_text("LANGUAGE", (screen_width() - dot_text_width("LANGUAGE", 2.0)) / 2.0, 340.0, 2.0, LCD_DARKEST);
         let labels = ["EN", "DE", "JA"];
-        for (i, x) in [250.0f32, 340.0, 430.0].iter().enumerate() {
-            let base = if self.settings.lang == i { ACCENT } else { PANEL };
-            self.draw_button(*x, 430.0, 70.0, 34.0, labels[i], base);
+        let start_x = (screen_width() - (3.0 * 70.0 + 2.0 * 10.0)) / 2.0;
+        for (i, label) in labels.iter().enumerate() {
+            let x = start_x + i as f32 * 80.0;
+            let base = if self.settings.lang == i { LCD_DARK } else { LCD_MID };
+            self.draw_button(x, 360.0, 70.0, 34.0, label, base);
         }
         if self.tutorial_overlay {
-            draw_rectangle(80.0, 120.0, 640.0, 360.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.85 });
-            draw_rectangle_lines(80.0, 120.0, 640.0, 360.0, 2.0, ACCENT);
-            draw_text("Welcome to Word Snake!", 220.0, 170.0, 28.0, ACCENT);
+            draw_rectangle(30.0, 90.0, screen_width() - 60.0, 300.0, LCD_LIGHT);
+            draw_rectangle_lines(30.0, 90.0, screen_width() - 60.0, 300.0, 2.0, LCD_DARKEST);
+            draw_dot_text("WELCOME", 60.0, 120.0, 3.0, LCD_DARKEST);
             let lines = [
-                "All sentence words are scattered on the board.",
-                "Collect them in order to complete the sentence.",
-                "Decoys cost 1 point (min 0).",
-                "Arrow keys move. 1/2/3 switch language.",
-                "Crashes reset the sentence, keep score.",
+                "ALL WORDS ON BOARD",
+                "EAT IN ORDER",
+                "DECOYS COST 1 POINT",
+                "ARROWS MOVE 1-2-3 LANG",
+                "CRASH RESETS SENTENCE",
             ];
             for (i, l) in lines.iter().enumerate() {
-                draw_text(l, 120.0, 220.0 + i as f32 * 32.0, 20.0, FG);
+                draw_dot_text(l, 60.0, 170.0 + i as f32 * 28.0, 2.0, LCD_DARKEST);
             }
-            draw_text("Click or press any key to start", 230.0, 440.0, 20.0, MUTED);
+            draw_dot_text("PRESS ANY KEY", 60.0, 340.0, 2.0, LCD_DARK);
         }
     }
 
     fn draw_howto(&self) {
-        draw_text("HOW TO PLAY", 280.0, 80.0, 40.0, ACCENT);
+        draw_dot_text("HOW TO PLAY", 60.0, 40.0, 3.0, LCD_DARKEST);
         let lines = [
-            "1. Read the sentence in the HUD.",
-            "2. All sentence words are on the board.",
-            "3. Collect them in order (highlighted target).",
-            "4. Decoys cost 1 point (min 0).",
-            "5. Complete sentence -> Space/Enter.",
-            "6. 1/2/3 switch English/German/Japanese.",
-            "7. Crashes reset sentence, keep score.",
+            "READ SENTENCE IN HUD",
+            "ALL WORDS ON THE BOARD",
+            "EAT TARGET WORD IN ORDER",
+            "DECOYS COST 1 POINT",
+            "SPACE TO CONTINUE",
+            "1 2 3 SWITCH LANGUAGE",
+            "CRASH RESETS SENTENCE",
         ];
         for (i, l) in lines.iter().enumerate() {
-            draw_text(l, 120.0, 150.0 + i as f32 * 34.0, 20.0, FG);
+            draw_dot_text(l, 40.0, 110.0 + i as f32 * 34.0, 2.0, LCD_DARKEST);
         }
-        self.draw_button(300.0, 500.0, 200.0, 44.0, "BACK", SECONDARY);
+        let bx = (screen_width() - 200.0) / 2.0;
+        self.draw_button(bx, 420.0, 200.0, 44.0, "BACK", LCD_MID);
     }
 
     fn draw_settings(&self) {
-        draw_text("SETTINGS", 300.0, 80.0, 40.0, ACCENT);
-        draw_text("Speed", 300.0, 230.0, 24.0, FG);
-        let speed_labels = ["SLOW", "NORMAL", "FAST"];
-        for (i, x) in [220.0f32, 320.0, 420.0].iter().enumerate() {
-            let base = if self.settings.speed == i { ACCENT } else { PANEL };
-            self.draw_button(*x, 260.0, 80.0, 40.0, speed_labels[i], base);
+        draw_dot_text("SETTINGS", 60.0, 40.0, 3.0, LCD_DARKEST);
+        draw_dot_text("SPEED", 60.0, 120.0, 2.0, LCD_DARKEST);
+        let speed_labels = ["SLOW", "NORM", "FAST"];
+        let start_x = (screen_width() - (3.0 * 90.0 + 2.0 * 10.0)) / 2.0;
+        for (i, label) in speed_labels.iter().enumerate() {
+            let x = start_x + i as f32 * 100.0;
+            let base = if self.settings.speed == i { LCD_DARK } else { LCD_MID };
+            self.draw_button(x, 150.0, 90.0, 40.0, label, base);
         }
-        draw_text("Sound", 300.0, 300.0, 24.0, FG);
+        draw_dot_text("SOUND", 60.0, 230.0, 2.0, LCD_DARKEST);
         let snd = if self.settings.sound { "ON" } else { "OFF" };
-        self.draw_button(300.0, 320.0, 200.0, 40.0, snd, if self.settings.sound { ACCENT } else { PANEL });
-        self.draw_button(300.0, 420.0, 200.0, 44.0, "BACK", SECONDARY);
+        let bx = (screen_width() - 200.0) / 2.0;
+        self.draw_button(bx, 260.0, 200.0, 40.0, snd, if self.settings.sound { LCD_DARK } else { LCD_MID });
+        self.draw_button(bx, 360.0, 200.0, 44.0, "BACK", LCD_MID);
     }
 
     fn draw_playing(&self) {
-        let sx = CELL;
-        let sy = CELL;
-        // snake (pixel-art circles)
+        // top score in dotted 5x7 font, top-right, no frame
+        let score_text = format!("{}", self.score);
+        let stw = dot_text_width(&score_text, 2.0);
+        let right_edge = BOARD_X + GRID_W as f32 * CELL;
+        draw_dot_text(&score_text, right_edge - stw, 10.0, 2.0, LCD_DARKEST);
+
+        // board grid
+        draw_nokia_grid();
+
+        // snake: head + body with tapered tail (last 3 segments 8px -> 6px -> 4px)
+        let len = self.snake.len();
         for (i, c) in self.snake.iter().enumerate() {
-            let cx = c.0 * sx + sx / 2.0;
-            let cy = c.1 * sy + sy / 2.0;
-            let radius = sx / 2.0 - 3.0;
-            let body = if i == 0 { ACCENT } else { Color { r: 34.0/255.0, g: 139.0/255.0, b: 34.0/255.0, a: 1.0 } };
-            draw_circle(cx, cy, radius, body);
-            // scale dot
-            draw_circle(cx - radius * 0.3, cy - radius * 0.3, 2.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
+            let cell = (c.0, c.1);
             if i == 0 {
-                // tongue
-                let tx = cx + self.dir.0 * sx * 0.6;
-                let ty = cy + self.dir.1 * sy * 0.6;
-                draw_circle(tx, ty, 3.0, PRIMARY);
-                // eye
-                draw_circle(cx + self.dir.0 * 4.0 + self.dir.1 * 6.0, cy + self.dir.1 * 4.0 - self.dir.0 * 6.0, 2.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+                draw_snake_head(cell, self.dir, LCD_DARKEST);
+            } else {
+                // taper last 3 segments
+                let from_tail = len - 1 - i; // 0 = tail tip
+                let width = if len <= 1 {
+                    8.0
+                } else if from_tail == 0 {
+                    4.0
+                } else if from_tail == 1 {
+                    6.0
+                } else if from_tail == 2 {
+                    8.0
+                } else {
+                    8.0
+                };
+                if width >= 8.0 {
+                    draw_snake_block(cell, LCD_DARKEST, true, true, true, true);
+                } else {
+                    draw_snake_segment(cell, LCD_DARKEST, width);
+                }
             }
         }
-        // sentence word tokens
+
+        // sentence word tokens (target = darkest, future = mid, eaten words not on board)
+        let blink_frame = ((get_time() * 4.0) as usize) % 2;
         for (idx, cells) in &self.word_tokens {
             let is_target = *idx == self.word_index;
-            let bg = if is_target { SECONDARY } else { FUTURE_BG };
+            let bg = if is_target { LCD_DARKEST } else { LCD_MID };
+            let fg = if is_target { LCD_LIGHT } else { LCD_DARKEST };
             let min_x = cells.iter().map(|c| c.0).min().unwrap();
             let max_x = cells.iter().map(|c| c.0).max().unwrap();
             let y = cells[0].1;
-            let px = min_x as f32 * sx + 2.0;
-            let py = y as f32 * sy + 2.0;
-            let w = (max_x - min_x + 1) as f32 * sx - 4.0;
-            let h = sy - 4.0;
+            let px = BOARD_X + min_x as f32 * CELL + 1.0;
+            let py = BOARD_Y + y as f32 * CELL + 1.0;
+            let w = (max_x - min_x + 1) as f32 * CELL - 2.0;
+            let h = CELL - 2.0;
             draw_rectangle(px, py, w, h, bg);
-            draw_rectangle_lines(px, py, w, h, 2.0, if is_target { ACCENT } else { MUTED });
+            draw_rectangle_lines(px, py, w, h, 1.0, LCD_DARK);
             let label = &self.words[*idx];
-            let tw = label.len() as f32 * 10.0;
-            draw_text(label, px + (w - tw) / 2.0, py + h - 8.0, 20.0, FG);
+            let scale = if dot_text_width(label, 2.0) <= w - 4.0 { 2.0 } else { 1.0 };
+            let tw = dot_text_width(label, scale);
+            let th = 7.0 * scale;
+            draw_dot_text(label, px + (w - tw) / 2.0, py + (h - th) / 2.0, scale, fg);
+            if is_target {
+                // blink marker on target to read as "food"
+                let anchor = cells[0];
+                // draw small cross at top-right corner of the tile as a food cue
+                let cx = BOARD_X + anchor.0 as f32 * CELL;
+                let cy = BOARD_Y + anchor.1 as f32 * CELL;
+                let p = PX;
+                if blink_frame % 2 == 0 {
+                    draw_rectangle(cx + 1.0 * p, cy + 1.0 * p, p, p, LCD_LIGHT);
+                } else {
+                    draw_rectangle(cx + 1.0 * p, cy + 1.0 * p, p, p, LCD_MID);
+                }
+            }
         }
-        // decoys
+
+        // decoys: label plate + blinking 4x4 cross/plus food marker
         for (w, cells) in &self.decoys {
             let min_x = cells.iter().map(|c| c.0).min().unwrap();
             let max_x = cells.iter().map(|c| c.0).max().unwrap();
             let y = cells[0].1;
-            let px = min_x as f32 * sx + 2.0;
-            let py = y as f32 * sy + 2.0;
-            let ww = (max_x - min_x + 1) as f32 * sx - 4.0;
-            let h = sy - 4.0;
-            draw_rectangle(px, py, ww, h, PANEL);
-            draw_rectangle_lines(px, py, ww, h, 2.0, MUTED);
-            let tw = w.len() as f32 * 10.0;
-            draw_text(w, px + (ww - tw) / 2.0, py + h - 8.0, 20.0, FG);
+            let px = BOARD_X + min_x as f32 * CELL + 1.0;
+            let py = BOARD_Y + y as f32 * CELL + 1.0;
+            let ww = (max_x - min_x + 1) as f32 * CELL - 2.0;
+            let h = CELL - 2.0;
+            draw_rectangle(px, py, ww, h, Color { r: LCD_LIGHT.r, g: LCD_LIGHT.g, b: LCD_LIGHT.b, a: 0.90 });
+            draw_rectangle_lines(px, py, ww, h, 1.0, LCD_DARK);
+            let scale = if dot_text_width(w, 2.0) <= ww - 6.0 { 2.0 } else { 1.0 };
+            let tw = dot_text_width(w, scale);
+            let th = 7.0 * scale;
+            draw_dot_text(w, px + (ww - tw) / 2.0, py + (h - th) / 2.0, scale, LCD_DARK);
+            // blinking cross/plus marker on anchor cell (drawn on top)
+            let anchor = cells[0];
+            draw_food_cross(anchor, blink_frame, LCD_DARKEST);
         }
+
         if !self.started && !self.completed {
-            draw_text("Press an arrow key to start", 230.0, 470.0, 20.0, FG);
+            let msg = "PRESS ARROW KEY";
+            let tw = dot_text_width(msg, 2.0);
+            draw_dot_text(msg, BOARD_X + (GRID_W as f32 * CELL - tw) / 2.0, BOARD_Y + GRID_H as f32 * CELL + 8.0, 2.0, LCD_DARKEST);
         }
-        // hud panel (bottom)
-        draw_rectangle(0.0, 480.0, 800.0, 120.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.7 });
-        for (i, line) in self.hud().iter().enumerate() {
-            draw_text(line, 10.0, 500.0 + i as f32 * 20.0, 18.0, FG);
+
+        // small bottom HUD line: sentence progress
+        let mut parts: String = String::new();
+        for (i, w) in self.words.iter().enumerate() {
+            if i > 0 { parts.push(' '); }
+            if i < self.word_index { parts.push('['); parts.push_str(&w.to_uppercase()); parts.push(']'); }
+            else if i == self.word_index { parts.push('>'); parts.push_str(&w.to_uppercase()); parts.push('<'); }
+            else { parts.push_str(&w.to_uppercase()); }
         }
+        // draw on one line, scale 1 to fit
+        let scale = 1.0;
+        let tw = dot_text_width(&parts, scale);
+        let max_w = GRID_W as f32 * CELL;
+        let use_scale = if tw <= max_w { 1.0 } else { 1.0 }; // keep 1, let it clip if long
+        draw_dot_text(&parts, BOARD_X, BOARD_Y + GRID_H as f32 * CELL + 10.0, use_scale, LCD_DARKEST);
+
+        // feedback line
+        if let Some(fb) = &self.feedback {
+            let fb_up = fb.to_uppercase();
+            draw_dot_text(&fb_up, BOARD_X, BOARD_Y + GRID_H as f32 * CELL + 22.0, 1.0, LCD_DARK);
+        }
+
         if self.tutorial_overlay {
-            draw_rectangle(80.0, 120.0, 640.0, 360.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.88 });
-            draw_rectangle_lines(80.0, 120.0, 640.0, 360.0, 2.0, ACCENT);
-            draw_text("How to Play", 300.0, 160.0, 28.0, ACCENT);
+            draw_rectangle(BOARD_X, BOARD_Y + 40.0, GRID_W as f32 * CELL, 200.0, LCD_LIGHT);
+            draw_rectangle_lines(BOARD_X, BOARD_Y + 40.0, GRID_W as f32 * CELL, 200.0, 2.0, LCD_DARKEST);
+            draw_dot_text("HOW TO PLAY", BOARD_X + 10.0, BOARD_Y + 55.0, 2.0, LCD_DARKEST);
             let lines = [
-                "All sentence words are on the board.",
-                "Collect them in order (highlighted target).",
-                "Decoys cost 1 point (min 0).",
-                "Arrow keys move. 1/2/3 switch language.",
-                "Crashes reset sentence, keep score.",
+                "ALL WORDS ON BOARD",
+                "EAT TARGET IN ORDER",
+                "DECOYS COST 1 POINT",
+                "ARROWS MOVE 1-2-3 LANG",
+                "CRASH RESETS SENTENCE",
             ];
             for (i, l) in lines.iter().enumerate() {
-                draw_text(l, 120.0, 210.0 + i as f32 * 30.0, 20.0, FG);
+                draw_dot_text(l, BOARD_X + 10.0, BOARD_Y + 85.0 + i as f32 * 20.0, 1.0, LCD_DARKEST);
             }
-            draw_text("Click or press any key", 260.0, 440.0, 20.0, MUTED);
+            draw_dot_text("PRESS ANY KEY", BOARD_X + 10.0, BOARD_Y + 210.0, 1.0, LCD_DARK);
         }
     }
 
     fn draw_complete(&self) {
         self.draw_playing_board_only();
-        draw_rectangle(0.0, 0.0, 800.0, 600.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.6 });
-        draw_rectangle(180.0, 150.0, 440.0, 300.0, PANEL);
-        draw_rectangle_lines(180.0, 150.0, 440.0, 300.0, 2.0, ACCENT);
-        draw_text("Sentence Complete!", 260.0, 200.0, 32.0, ACCENT);
-        draw_text(&self.words.join(" "), 200.0, 250.0, 20.0, FG);
-        draw_text(&format!("Score: {}", self.score), 330.0, 290.0, 24.0, FG);
+        // overlay
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color { r: 155.0/255.0, g: 188.0/255.0, b: 15.0/255.0, a: 0.85 });
+        let bx = BOARD_X;
+        let by = BOARD_Y + 80.0;
+        let bw = GRID_W as f32 * CELL;
+        let bh = 200.0;
+        draw_rectangle(bx, by, bw, bh, LCD_LIGHT);
+        draw_rectangle_lines(bx, by, bw, bh, 2.0, LCD_DARKEST);
+        draw_dot_text("SENTENCE COMPLETE", bx + 10.0, by + 16.0, 2.0, LCD_DARKEST);
+        let sentence = self.words.join(" ").to_uppercase();
+        draw_dot_text(&sentence, bx + 10.0, by + 50.0, 2.0, LCD_DARK);
+        let score_line = format!("SCORE {}", self.score);
+        draw_dot_text(&score_line, bx + 10.0, by + 80.0, 2.0, LCD_DARKEST);
         if self.sentence_index + 1 < self.sentences.len() {
-            draw_text(
-                &format!("Next: {}", self.sentences[self.sentence_index + 1].join(" ")),
-                200.0,
-                330.0,
-                18.0,
-                MUTED,
-            );
+            let next = format!("NEXT {}", self.sentences[self.sentence_index + 1].join(" ").to_uppercase());
+            // clip-ish: draw at scale 1
+            draw_dot_text(&next, bx + 10.0, by + 110.0, 1.0, LCD_DARK);
         }
-        draw_text("Press Space/Enter to continue", 230.0, 380.0, 20.0, FG);
-        self.draw_button(300.0, 470.0, 200.0, 44.0, "CONTINUE", PRIMARY);
+        draw_dot_text("SPACE TO CONTINUE", bx + 10.0, by + 150.0, 1.0, LCD_DARK);
+        let btn_x = bx + (bw - 200.0) / 2.0;
+        self.draw_button(btn_x, by + bh + 20.0, 200.0, 40.0, "CONTINUE", LCD_MID);
     }
 
     fn draw_playing_board_only(&self) {
-        let sx = CELL;
-        let sy = CELL;
+        // score
+        let score_text = format!("{}", self.score);
+        let stw = dot_text_width(&score_text, 2.0);
+        let right_edge = BOARD_X + GRID_W as f32 * CELL;
+        draw_dot_text(&score_text, right_edge - stw, 10.0, 2.0, LCD_DARKEST);
+        draw_nokia_grid();
+        let len = self.snake.len();
         for (i, c) in self.snake.iter().enumerate() {
-            let cx = c.0 * sx + sx / 2.0;
-            let cy = c.1 * sy + sy / 2.0;
-            let radius = sx / 2.0 - 3.0;
-            let body = if i == 0 { ACCENT } else { Color { r: 34.0/255.0, g: 139.0/255.0, b: 34.0/255.0, a: 1.0 } };
-            draw_circle(cx, cy, radius, body);
-            draw_circle(cx - radius * 0.3, cy - radius * 0.3, 2.0, Color { r: 250.0/255.0, g: 204.0/255.0, b: 21.0/255.0, a: 1.0 });
+            let cell = (c.0, c.1);
             if i == 0 {
-                let tx = cx + self.dir.0 * sx * 0.6;
-                let ty = cy + self.dir.1 * sy * 0.6;
-                draw_circle(tx, ty, 3.0, PRIMARY);
+                draw_snake_head(cell, self.dir, LCD_DARKEST);
+            } else {
+                let from_tail = len - 1 - i;
+                let width = if from_tail == 0 { 4.0 } else if from_tail == 1 { 6.0 } else { 8.0 };
+                if width >= 8.0 {
+                    draw_snake_block(cell, LCD_DARKEST, true, true, true, true);
+                } else {
+                    draw_snake_segment(cell, LCD_DARKEST, width);
+                }
             }
         }
         for (idx, cells) in &self.word_tokens {
             let is_target = *idx == self.word_index;
-            let bg = if is_target { SECONDARY } else { FUTURE_BG };
+            let bg = if is_target { LCD_DARKEST } else { LCD_MID };
+            let fg = if is_target { LCD_LIGHT } else { LCD_DARKEST };
             let min_x = cells.iter().map(|c| c.0).min().unwrap();
             let max_x = cells.iter().map(|c| c.0).max().unwrap();
             let y = cells[0].1;
-            let px = min_x as f32 * sx + 2.0;
-            let py = y as f32 * sy + 2.0;
-            let w = (max_x - min_x + 1) as f32 * sx - 4.0;
-            let h = sy - 4.0;
+            let px = BOARD_X + min_x as f32 * CELL + 1.0;
+            let py = BOARD_Y + y as f32 * CELL + 1.0;
+            let w = (max_x - min_x + 1) as f32 * CELL - 2.0;
+            let h = CELL - 2.0;
             draw_rectangle(px, py, w, h, bg);
-            draw_rectangle_lines(px, py, w, h, 2.0, if is_target { ACCENT } else { MUTED });
+            draw_rectangle_lines(px, py, w, h, 1.0, LCD_DARK);
             let label = &self.words[*idx];
-            let tw = label.len() as f32 * 10.0;
-            draw_text(label, px + (w - tw) / 2.0, py + h - 8.0, 20.0, FG);
+            let scale = if dot_text_width(label, 2.0) <= w - 4.0 { 2.0 } else { 1.0 };
+            let tw = dot_text_width(label, scale);
+            let th = 7.0 * scale;
+            draw_dot_text(label, px + (w - tw) / 2.0, py + (h - th) / 2.0, scale, fg);
         }
+        let blink_frame = ((get_time() * 4.0) as usize) % 2;
         for (w, cells) in &self.decoys {
+            let anchor = cells[0];
+            draw_food_cross(anchor, blink_frame, LCD_DARK);
             let min_x = cells.iter().map(|c| c.0).min().unwrap();
             let max_x = cells.iter().map(|c| c.0).max().unwrap();
             let y = cells[0].1;
-            let px = min_x as f32 * sx + 2.0;
-            let py = y as f32 * sy + 2.0;
-            let ww = (max_x - min_x + 1) as f32 * sx - 4.0;
-            let h = sy - 4.0;
-            draw_rectangle(px, py, ww, h, PANEL);
-            draw_rectangle_lines(px, py, ww, h, 2.0, MUTED);
-            let tw = w.len() as f32 * 10.0;
-            draw_text(w, px + (ww - tw) / 2.0, py + h - 8.0, 20.0, FG);
+            let px = BOARD_X + min_x as f32 * CELL + 1.0;
+            let py = BOARD_Y + y as f32 * CELL + 1.0;
+            let ww = (max_x - min_x + 1) as f32 * CELL - 2.0;
+            let h = CELL - 2.0;
+            draw_rectangle(px, py, ww, h, Color { r: LCD_LIGHT.r, g: LCD_LIGHT.g, b: LCD_LIGHT.b, a: 0.85 });
+            draw_rectangle_lines(px, py, ww, h, 1.0, LCD_DARK);
+            let scale = if dot_text_width(w, 2.0) <= ww - 4.0 { 2.0 } else { 1.0 };
+            let tw = dot_text_width(w, scale);
+            let th = 7.0 * scale;
+            draw_dot_text(w, px + (ww - tw) / 2.0, py + (h - th) / 2.0, scale, LCD_DARK);
         }
     }
 }
@@ -832,8 +1107,8 @@ impl Game {
 fn window_conf() -> Conf {
     Conf {
         window_title: "Word Snake".to_owned(),
-        window_width: 800,
-        window_height: 600,
+        window_width: 520,
+        window_height: 560,
         ..Default::default()
     }
 }
